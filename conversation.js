@@ -1,0 +1,25 @@
+function drawNotice(){
+  const text=groupPrefs[active]?.notice??groups[active][3],bar=$('notice'),body=el('div','notice-copy'),by=el('small','','由 '),who=groupPrefs[active]?.notice!==undefined?'我':records[active][0]?.who||'我';
+  by.append(el('span','',who),' 置顶');body.append(el('div','',text),by);const close=el('button','');close.title='收起置顶公告';close.append(icon('x'));close.onclick=()=>bar.style.display='none';bar.replaceChildren(icon('arrow-up'),body,close);bar.style.display=text?'flex':'none';
+}
+function richBubble(msg){
+  const bubble=el('div','bubble');for(const part of msg.text.split(/(https?:\/\/[^\s]+|@[\w\u4e00-\u9fff]+)/g)){
+    if(part.startsWith('@')||/^https?:/.test(part))bubble.append(el('span','chat-ref',part));else bubble.append(part);
+  }
+  if(msg.ack){const mark=el('small','chat-ack');mark.append(icon('circle-check'),msg.ack);bubble.append(mark);}return bubble;
+}
+function initConversation(){
+  for(const [label,glyph,tint] of [['群公告','megaphone','#e77c21'],['云文档','files','#4275d9'],['Pin','pin','#169e91'],['文件','folder','#e6a522']]){
+    const b=el('button','chat-tab'),symbol=icon(glyph);symbol.style.backgroundColor=tint;symbol.style.mask=`url('${symbol.src}') center/contain no-repeat`;b.append(symbol,label);$('shares').before(b);b.onclick=()=>{
+      const p=openPanel(b,label);if(label==='群公告'||label==='Pin'){const text=groupPrefs[active]?.notice??groups[active][3];p.append(el('p','',text||'暂无置顶公告'));if(text)p.append(panelButton('在会话中查看',()=>{p.hidePopover();closeComments();drawNotice();}));}else p.append(el('p','',label==='文件'?'暂无共享文件':'暂无共享文档'));
+    };
+  }
+  for(const [label,glyph] of [['文字大小','type'],['表情','smile'],['提及成员','at-sign'],['插入内容','circle-plus'],['展开输入框','expand']]){
+    const b=el('button','');b.type='button';b.title=label;b.append(icon(glyph));$('composeTools').append(b);b.onclick=()=>{
+      const input=$('compose');if(label==='展开输入框'){input.closest('form').classList.toggle('composer-expanded');input.focus();return;}
+      const p=openPanel(b,label),choices=label==='文字大小'?['标准','大字']:label==='表情'?['😊','👍','🎉']:label==='提及成员'?[...new Set([...records[active].map(m=>m.who),...(discussions[active]||[]).map(m=>m[0])])]:['链接','待办'];
+      for(const choice of choices)p.append(panelButton(choice,()=>{if(label==='文字大小')input.style.fontSize=choice==='大字'?'17px':'';else input.setRangeText(label==='提及成员'?'@'+choice+' ':label==='插入内容'?(choice==='链接'?'https://':'☐ '):choice,input.selectionStart,input.selectionEnd,'end');p.hidePopover();input.focus();}));
+      p.style.top=Math.max(4,b.getBoundingClientRect().top-p.offsetHeight-6)+'px';
+    };
+  }
+}
