@@ -1,11 +1,20 @@
-const profile=JSON.parse(localStorage.getItem('desk-profile')||'{"text":"我"}');
-const groupPrefs=JSON.parse(localStorage.getItem('desk-group-prefs')||'{}');
+const profile=readJSON('desk-profile',{text:'我'},v=>v&&typeof v==='object'&&!Array.isArray(v));
+if(typeof profile.text!=='string'||!profile.text.trim())profile.text='我';
+if(typeof profile.photo!=='string')profile.photo='';
+const groupPrefs=readJSON('desk-group-prefs',{},v=>v&&typeof v==='object'&&!Array.isArray(v));
+for(const [key,prefs] of Object.entries(groupPrefs)){
+  if(!prefs||typeof prefs!=='object'||Array.isArray(prefs)){delete groupPrefs[key];continue;}
+  if(typeof prefs.name!=='string')delete prefs.name;
+  if(typeof prefs.photo!=='string')delete prefs.photo;
+  if(prefs.notice!==undefined&&typeof prefs.notice!=='string')delete prefs.notice;
+  if(prefs.added!==undefined)prefs.added=Array.isArray(prefs.added)?prefs.added.filter(n=>typeof n==='string'):[];
+}
 function paintFace(node){
   node.textContent=profile.text;
   if(profile.photo){const img=el('img','face-photo');img.src=profile.photo;img.alt='';node.replaceChildren(img);}
 }
 function personFace(name){const node=avatar(name.slice(-1),colors[name]);if(name==='我'){node.classList.add('own-face');paintFace(node);}return node;}
-function refreshHeader(){const panel=$('deskPanel');if(panel.matches(':popover-open')) panel.hidePopover();paintFace($('account'));}
+function refreshHeader(){const panel=$('deskPanel');if(panel.matches(':popover-open')&&panel.popover!=='manual') panel.hidePopover();paintFace($('account'));}
 function openPanel(anchor,title,mode='auto'){
   const panel=$('deskPanel');panel.popover=mode;panel.replaceChildren(el('strong','panel-title',title));panel.showPopover();
   const r=anchor.getBoundingClientRect();panel.style.top=r.bottom+6+'px';panel.style.left=Math.max(6,Math.min(r.left,innerWidth-panel.offsetWidth-8))+'px';return panel;
@@ -18,16 +27,16 @@ function editProfile(){
   input.oninput=()=>{photo='';preview.textContent=input.value;};
   file.onchange=async()=>{const selected=file.files[0];if(!selected)return;try{photo=await cropAvatar(selected);const thumb=el('img','face-photo');thumb.src=photo;preview.replaceChildren(thumb);}catch{file.value='';preview.textContent='图片无效';}};
   const picker=el('select','');picker.setAttribute('aria-label','内容来源');for(const name of Object.keys(sources))picker.append(new Option(name,name,false,name===source));
-  function applySource(){source=picker.value;feeds=sources[source];localStorage.setItem('desk-source',source);}
-  const save=panelButton('确认',()=>{profile.text=input.value.trim()||'我';profile.photo=photo;localStorage.setItem('desk-profile',JSON.stringify(profile));paintFace($('account'));document.querySelectorAll('.own-face').forEach(paintFace);p.hidePopover();if(source!==picker.value){applySource();section='消息';channel='推荐';render();}});
+  function applySource(){source=picker.value;feeds=sources[source];writeValue('desk-source',source);}
+  const save=panelButton('确认',()=>{profile.text=input.value.trim()||'我';profile.photo=photo;writeJSON('desk-profile',profile);paintFace($('account'));document.querySelectorAll('.own-face').forEach(paintFace);p.hidePopover();if(source!==picker.value){applySource();section='消息';channel='推荐';render();}});
   save.className='profile-confirm';p.querySelector('.panel-title').append(save);
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)save.click();};
-  const login=panelButton(source+'账号与登录',()=>{applySource();section='消息';channel='账号';render();});picker.onchange=()=>{login.textContent=picker.value+'账号与登录';};
+  const login=panelButton('账号登录',()=>{applySource();section='消息';channel='账号';render();});picker.onchange=()=>{login.textContent='账号登录';};
   const choice=el('label','profile-source','内容来源');choice.append(picker);
   const line=el('div','profile-edit');line.append(preview,input);p.append(line,file,panelButton('上传图片',()=>file.click()),el('hr',''),choice,login);
 }
 function openGroupTool(key,anchor){
-  const p=openPanel(anchor,key),g=groups[active],prefs=groupPrefs[active]||={},save=()=>{groupPrefs[active]=prefs;localStorage.setItem('desk-group-prefs',JSON.stringify(groupPrefs));};
+  const p=openPanel(anchor,key),g=groups[active],prefs=groupPrefs[active]||={},save=()=>{groupPrefs[active]=prefs;writeJSON('desk-group-prefs',groupPrefs);};
   if(key==='搜索聊天记录'){
     const field=el('input',''),results=el('div','panel-results');field.placeholder='搜索当前会话';p.append(field,results);field.focus();
     field.oninput=()=>{results.replaceChildren();const q=field.value.trim();if(!q)return;for(const row of $('history').querySelectorAll('.message')){if(!row.innerText.includes(q)&&!row.textContent.includes(q))continue;results.append(panelButton(row.textContent,()=>{closeComments();p.hidePopover();row.scrollIntoView({block:'center'});row.animate([{background:'#e1edff'},{background:'transparent'}],1000);}));}if(!results.childElementCount)results.textContent='没有匹配的消息';};

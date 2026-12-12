@@ -8,36 +8,38 @@ function openMedia(content,url,kind) {
   function replace(next,type) {box.remove();openMedia(content,next,type);}
   const note=isNote(url),list=note?url===sources.小红书.推荐:kind==='精选'||kind==='关注';
   const recommend=!note&&(kind==='推荐'||url===sources.抖音.推荐);
+  const head=el('div','media-head');head.append(icon(kind==='账号'?'user-round':note?'file-text':'file-video'),el('span','media-title',kind==='账号'?'账号中心':note?'图文预览':list?'内容列表':'内容预览'));
   let timer;
   const startTimer=label=>{clearTimeout(timer);status.textContent=label;timer=setTimeout(()=>fail(label+'超时'),30000);};
   if (!list && kind!=='账号') box.classList.add('resizable');
   if(note && !list)box.classList.add('note-detail');
   if(note && !list && kind!=='账号')action('返回发现','arrow-left',()=>replace(sources.小红书.推荐,'推荐'));
   if (recommend) {
-    action('下一条','skip-forward',()=>{if(box.classList.contains('ready')) guest.send('next-video');});
+    action('下一页','skip-forward',()=>{if(box.classList.contains('ready')) guest.send('next-video');});
   }
-  action('收起','x',close);guest.setAttribute('partition',note?'persist:xhs':'persist:video');
+  action('收起 (Esc)','x',close);guest.setAttribute('partition',note?'persist:xhs':'persist:video');
   if (box.classList.contains('resizable')) {
-    const saved=JSON.parse(localStorage.getItem('desk-video-size')||'null');if(saved){box.style.width=saved.width+'px';box.style.height=saved.height+'px';}
-    const grip=el('span','size-grip');grip.title='调整视频大小';grip.append(icon('move-diagonal-2'));(code?bar:box).append(grip);
+    const saved=readJSON('desk-video-size',null,v=>v&&Number.isFinite(v.width)&&Number.isFinite(v.height)&&v.width>0&&v.height>0);if(saved){box.style.width=saved.width+'px';box.style.height=saved.height+'px';}
+    const grip=el('span','size-grip');grip.title='调整预览大小';grip.append(icon('move-diagonal-2'));(code?bar:box).append(grip);
     grip.onpointerdown=e=>{
       const {width,height}=box.getBoundingClientRect(),x=e.clientX,y=e.clientY;
       grip.setPointerCapture(e.pointerId);e.preventDefault();
       grip.onpointermove=p=>{box.style.width=width+p.clientX-x+'px';box.style.height=height+p.clientY-y+'px';};
-      grip.onlostpointercapture=()=>{grip.onpointermove=null;const r=box.getBoundingClientRect();localStorage.setItem('desk-video-size',JSON.stringify({width:r.width,height:r.height}));};
+      grip.onlostpointercapture=()=>{grip.onpointermove=null;const r=box.getBoundingClientRect();writeJSON('desk-video-size',{width:r.width,height:r.height});};
     };
   }
   const fail=text=>{clearTimeout(timer);if (!guest.isConnected) return;box.classList.remove('ready');guest.remove();const retry=el('button','', '重试');retry.onclick=()=>replace(url,kind);status.replaceChildren(document.createTextNode(text),retry);};
   function inspect() {
     if (!guest.isConnected) return;
     if (kind==='账号'||(note&&!list)) {clearTimeout(timer);box.classList.add('ready');if(kind==='账号')box.classList.add('account-view');return;}
-    startTimer(list?'读取作品列表':'等待视频');guest.send('inspect-media',list,recommend);
+    startTimer(list?'读取内容列表':'等待播放');guest.send('inspect-media',list,recommend);
   }
   guest.addEventListener('ipc-message',event=>{
+      if (event.channel==='desk-close') {close();return;}
       if (event.channel!=='media-result') return;
       const result=event.args[0];
       if (!guest.isConnected) return;
-      if (!result) return fail(note?'没有读到笔记，请先在头像菜单登录小红书':list?'没有读到该频道的作品':'没有读到可播放的视频');
+      if (!result) return fail(note?'内容未加载，请先在头像菜单登录账号':list?'没有读到可展示的内容':'没有读到可播放的内容');
       clearTimeout(timer);
       if (!list) {box.classList.add('ready');return;}
       guest.remove();box.classList.add('catalog');stage.replaceChildren();
@@ -47,8 +49,8 @@ function openMedia(content,url,kind) {
       }
   });
   guest.addEventListener('dom-ready',inspect);
-  guest.addEventListener('did-fail-load',e=>{if(e.isMainFrame && e.errorCode!==-3) fail('页面未能加载：'+e.errorDescription);});
-  startTimer(note?'打开小红书页面':'打开抖音页面');guest.src=url;stage.append(guest,status);box.append(stage,bar);content.append(box);box.scrollIntoView({block:'nearest'});
+  guest.addEventListener('did-fail-load',e=>{if(e.isMainFrame && e.errorCode!==-3) fail('内容未能加载：'+e.errorDescription);});
+  startTimer('打开内容页面');guest.src=url;stage.append(guest,status);box.append(head,stage,bar);content.append(box);box.scrollIntoView({block:'nearest'});
 }
 async function readVideoComments(thread,source,knownIds) {
   const v=document.querySelector('video[data-desk-playing]'),item=v.closest('[data-e2e-vid]')||document;
