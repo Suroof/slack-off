@@ -1,0 +1,51 @@
+# Desk Messages · 摸鱼消息工作台
+
+把刷抖音、逛小红书藏进「飞书 / Codex / 企业微信」界面里的 Electron 桌面应用。界面、聊天内容和头像名字都能直接改，摸鱼时一眼看上去就是普通工作窗口。
+
+<p align="center">
+  <img src="docs/screenshots/skin-feishu.png" width="32%" alt="飞书外观" />
+  <img src="docs/screenshots/skin-codex.png" width="32%" alt="Codex 外观" />
+  <img src="docs/screenshots/skin-wecom.png" width="32%" alt="企业微信外观" />
+</p>
+
+## 切换皮肤
+
+点左上角的 **＋** 按钮，在菜单里选 **飞书外观 / Codex / 企业微信**，界面会自动刷新成对应皮肤。三套皮肤的数据各自独立保存，互不影响。
+
+![切换皮肤](docs/screenshots/skin-menu.png)
+
+## 账号登录与换号
+
+抖音和小红书直接使用网页扫码登录，登录一次后会一直保持：
+
+1. 点左上角头像，在面板里选好 **内容来源**（抖音 / 小红书），点 **账号登录**
+2. 在弹出的页面里正常扫码登录即可
+3. **换号**：在账号登录页面退出登录后重新扫码；如果退不出来，先完全退出应用，再删除对应目录后重启扫码：
+   - Windows：`%APPDATA%\desk-messages\Partitions\video`（抖音）、`xhs`（小红书）
+   - macOS：`~/Library/Application Support/desk-messages/Partitions/`
+   - Linux：`~/.config/desk-messages/Partitions/`
+
+![登录入口](docs/screenshots/login.png)
+
+## 编辑内容
+
+点聊天右上角的 **编辑**（Codex 皮肤是铅笔图标）进入编辑模式，可以直接修改标题、群公告、发言人、消息文字、卡片标题，点击头像可以更换头像；消息还会出现删除按钮。改完点 **完成** 或按 `Esc` 退出。
+
+修改只保存在当前皮肤，按皮肤分开存储。
+
+![编辑模式](docs/screenshots/edit-mode.png)
+
+## 快捷键
+
+- `F8`：立刻切回飞书客户端
+- `Esc`：收起当前预览 / 退出编辑
+- `Ctrl + K`：搜索当前联系人列表
+
+## 运行
+
+需要 Node.js（仓库使用 Electron 39），支持 Windows / macOS / Linux：
+
+```bash
+npm install
+npm start
+```

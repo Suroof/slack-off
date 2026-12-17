@@ -42,3 +42,31 @@ body.section-open .inbox{display:none}
 .media-head{display:flex;align-items:center;gap:6px;flex:none;padding:5px 8px;font-size:12px;color:#68707c;background:#fbfbfc;border-bottom:1px solid #eef0f3}
 .media-head .glyph{width:14px;height:14px;flex:none}
 body:not(.code) .resizable .media-bar{top:34px}
+
+#groupTools .edit-toggle{display:inline-flex;width:auto;align-items:center;gap:4px;padding:5px 8px}
+#groupTools .edit-toggle span{display:none;font-size:12px;line-height:1}
+.editing #groupTools .edit-toggle span{display:inline}
+#groupTools .edit-toggle[aria-pressed=true]{background:#e7effc;color:#2466cd}
+.editing .editing-text{cursor:text;outline:1px dashed #9db8e5;outline-offset:2px;border-radius:3px;min-width:1em}
+.editing .editing-text:focus{outline:2px solid #3679ed;background:#fff;box-shadow:0 0 0 3px #3679ed1c}
+.editing .editable-face{cursor:pointer;outline:2px dashed #9db8e5;outline-offset:1px}
+.editing .editable-face:hover{outline-color:#3679ed}
+.editing .chat-name,.editing .chat-title{overflow:visible;white-space:normal}
+.editing .notice-copy>div{white-space:pre-wrap;overflow:visible;text-overflow:clip}
+.notice-text{display:inline-block;min-width:1em}
+.notice-text.empty:before{content:'点击填写群公告';color:#a5adb9}
+.editing .bubble-text{display:inline-block;min-width:1em}
+.message{position:relative}
+.msg-delete{position:absolute;top:-5px;right:0;display:none;place-items:center;width:22px;height:22px;padding:4px;border-radius:4px;background:#fff;color:#98a1ae;box-shadow:0 1px 4px #00000024}
+.editing .message:hover .msg-delete,.editing .msg-delete:focus-visible{display:grid}
+.msg-delete .glyph{width:13px;height:13px;opacity:1}
+body.wecom .message:has(.own-face) .msg-delete{right:auto;left:0}
+.editing pre.editing-text{white-space:pre-wrap;min-height:2em;background:#fff}
+.code #groupTools{display:flex;margin-left:auto;app-region:no-drag}
+.code #name .editing-text{app-region:no-drag}
+.code main header{position:relative;z-index:1}
+.code #groupTools button{display:none}
+.code #groupTools .edit-toggle{display:inline-flex;height:22px;padding:2px 6px;border-radius:5px;color:#555763}
+.code #groupTools .edit-toggle:hover{background:#f0f0f2}
+.code #groupTools .edit-toggle .glyph{width:13px;height:13px}
+.code #groupTools .edit-toggle[aria-pressed=true]{color:#2466cd;background:#e7effc}

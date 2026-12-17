@@ -40,3 +40,43 @@ function writeValue(key, value) {
     return false;
   }
 }
+function cloneData(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+function currentSkin() {
+  const mode = localStorage.getItem('desk-mode');
+  return mode === 'code' ? 'code' : mode === 'wecom' ? 'wecom' : 'chat';
+}
+function skinnedKey(name) {
+  return `desk-${currentSkin()}-${name}`;
+}
+function adoptLegacy(key, legacy) {
+  if (!legacy) return;
+  try {
+    if (localStorage.getItem(key) == null) {
+      const old = localStorage.getItem(legacy);
+      if (old != null) localStorage.setItem(key, old);
+    }
+  } catch {}
+}
+function readSkinnedJSON(name, fallback, valid = () => true, legacy) {
+  const key = skinnedKey(name);
+  adoptLegacy(key, legacy);
+  return readJSON(key, fallback, valid);
+}
+function writeSkinnedJSON(name, value) {
+  return writeJSON(skinnedKey(name), value);
+}
+function readSkinnedValue(name, fallback, legacy) {
+  const key = skinnedKey(name);
+  adoptLegacy(key, legacy);
+  try {
+    const value = localStorage.getItem(key);
+    return value == null ? fallback : value;
+  } catch {
+    return fallback;
+  }
+}
+function writeSkinnedValue(name, value) {
+  return writeValue(skinnedKey(name), value);
+}
