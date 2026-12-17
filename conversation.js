@@ -12,9 +12,10 @@ function richBubble(msg){
   if(msg.ack){const mark=el('small','chat-ack');mark.append(icon('circle-check'),msg.ack);bubble.append(mark);}return bubble;
 }
 function initConversation(){
-  for(const [label,glyph,tint] of [['群公告','megaphone','#e77c21'],['云文档','files','#4275d9'],['Pin','pin','#169e91'],['文件','folder','#e6a522']]){
+  const sharesIcon=el('i','chat-tab-icon');sharesIcon.style.background='#7d8aa5';sharesIcon.style.mask=`url('${iconUrl('message-circle')}') center/contain no-repeat`;$('shares').prepend(sharesIcon);
+  for(const [label,glyph,tint] of [['群公告','megaphone','#e77c21'],['云文档','files','#4275d9'],['置顶','pin','#169e91'],['文件','folder','#e6a522']]){
     const b=el('button','chat-tab'),symbol=el('i','chat-tab-icon');symbol.style.backgroundColor=tint;symbol.style.mask=`url('${iconUrl(glyph)}') center/contain no-repeat`;b.append(symbol,label);$('shares').before(b);b.onclick=()=>{
-      const p=openPanel(b,label);if(label==='群公告'||label==='Pin'){const text=groupPrefs[active]?.notice??groups[active][3];p.append(el('p','',text||'暂无置顶公告'));if(text)p.append(panelButton('在会话中查看',()=>{p.hidePopover();closeComments();drawNotice();}));}else p.append(el('p','',label==='文件'?'暂无共享文件':'暂无共享文档'));
+      const p=openPanel(b,label);if(label==='群公告'||label==='置顶'){const text=groupPrefs[active]?.notice??groups[active][3],fallback=label==='置顶'?'暂无置顶内容':'暂无置顶公告';p.append(el('p','',text||fallback));if(text&&label==='群公告')p.append(panelButton('在会话中查看',()=>{p.hidePopover();closeComments();drawNotice();}));}else p.append(el('p','',label==='文件'?'暂无共享文件':'暂无共享文档'));
     };
   }
   for(const [label,glyph] of [['文字大小','type'],['表情','smile'],['提及成员','at-sign'],['插入内容','circle-plus'],['展开输入框','expand']]){

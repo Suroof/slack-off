@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, session, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, Menu, session, ipcMain, shell, dialog, screen } = require('electron');
 
 let desk;
 let launching=false;
@@ -21,7 +21,8 @@ function mediaPartition(value) {
 }
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
-  desk = new BrowserWindow({ width: 1410, height: 910, minWidth: 480, minHeight: 360, titleBarStyle: 'hidden', titleBarOverlay: { color: '#e8edf7', symbolColor: '#444c59', height: 30 }, webPreferences: { webviewTag: true, preload:require('node:path').join(__dirname,'desk-preload.js') } });
+  const work = screen.getPrimaryDisplay().workAreaSize;
+  desk = new BrowserWindow({ width: Math.min(1410, Math.max(480, work.width - 24)), height: Math.min(910, Math.max(360, work.height - 24)), minWidth: 480, minHeight: 360, center: true, titleBarStyle: 'hidden', titleBarOverlay: { color: '#e8edf7', symbolColor: '#444c59', height: 30 }, webPreferences: { webviewTag: true, preload:require('node:path').join(__dirname,'desk-preload.js') } });
   shortcuts(desk.webContents);ipcMain.on('open-feishu',(e,silent)=>{if(e.sender===desk.webContents&&e.senderFrame===desk.webContents.mainFrame)openFeishu(silent===true);});
   ipcMain.on('titlebar-theme',(e,color,symbolColor)=>{if(e.sender!==desk.webContents||e.senderFrame!==desk.webContents.mainFrame)return;if(!/^#[0-9a-f]{6}$/i.test(color||'')||!/^#[0-9a-f]{6}$/i.test(symbolColor||''))return;try{desk.setTitleBarOverlay({color,symbolColor,height:30});}catch{}});
   ipcMain.on('reload-app',(e)=>{if(e.sender===desk.webContents&&e.senderFrame===desk.webContents.mainFrame)desk.webContents.reload();});

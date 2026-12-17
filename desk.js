@@ -72,9 +72,9 @@ function initDev(){
 function renderDev() {
   const [title,prompt,answer,file,sample,intro,check]=devTasks[devIndex];
   $('threads').replaceChildren();
-  const project=el('details','dev-project'),label=el('summary','',devProject);label.prepend(icon('folder'));project.open=true;project.append(label);$('threads').append(project);
+  const project=el('details','dev-project'),label=el('summary',''),projectLabel=el('span','dev-project-label',devProject);label.append(icon('folder'),projectLabel);project.open=true;project.append(label);$('threads').append(project);
   const tabs=$('devTabs');tabs.replaceChildren();
-  devTasks.forEach(([name],i)=>{for(const [parent,cls] of [[project,'thread'],[tabs,'dev-tab']]){const row=el('button',cls+(devIndex===i?' selected':''));row.append(icon(parent===tabs?'command':'circle'),name);row.setAttribute('aria-current',String(devIndex===i));row.onclick=()=>{if(i===devIndex)return;devIndex=i;channel='';$('compose').value='';render();};parent.append(row);}});
+  devTasks.forEach(([name],i)=>{for(const [parent,cls] of [[project,'thread'],[tabs,'dev-tab']]){const row=el('button',cls+(devIndex===i?' selected':''));row.append(icon(parent===tabs?'command':'circle'),el('span','thread-label',name));row.setAttribute('aria-current',String(devIndex===i));row.onclick=()=>{if(i===devIndex)return;devIndex=i;channel='';$('compose').value='';render();};parent.append(row);}});
   document.querySelector('.dev-search input').oninput();
   const projectName=el('span','dev-project-name',devProject),threadName=el('span','dev-thread-name',title);
   $('name').replaceChildren(icon('panel-left'),projectName,el('span','',' / '),threadName);$('notice').style.display='none';$('compose').placeholder='给 Agent 发消息…';
@@ -230,6 +230,204 @@ let section='消息';
 function showSection(name) {
   section=name;channel='';render();
 }
+function tintIcon(name,color){
+  const i=el('i','tint-icon');i.style.background=color;i.style.mask=`url('${iconUrl(name)}') center no-repeat`;i.style.maskSize='contain';return i;
+}
+function sectionTabs(labels,initial,onPick){
+  const bar=el('div','sec-tabs');
+  for(const label of labels){
+    const b=el('button','',label);b.type='button';b.setAttribute('aria-pressed',String(label===initial));bar.append(b);
+    b.onclick=()=>{for(const other of bar.children)other.setAttribute('aria-pressed',String(other===b));onPick(label);};
+  }
+  return bar;
+}
+function secCard(title,extra){
+  const card=el('section','sec-card');
+  if(title){const head=el('h3','',title);if(extra)head.append(extra);card.append(head);}
+  return card;
+}
+function secRow(iconName,tint,name,meta,extra){
+  const row=el('div','sec-row'),tile=el('span','sec-tile');tile.append(tintIcon(iconName,tint));
+  const body=el('div','sec-row-main');body.append(el('strong','',name),el('small','',meta));
+  row.append(tile,body);if(extra)row.append(extra);return row;
+}
+function renderSectionBody(pane){
+  const title=section;
+  if(title==='日历'){
+    const today=new Date();today.setHours(0,0,0,0);
+    const y=today.getFullYear(),m=today.getMonth(),key=d=>`${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+    const events=new Map();
+    events.set(key(today),[
+      {time:'10:00',end:'11:00',name:'设计稿同步评审',place:'会议室 3A',people:['陈予','林夏','许言'],tone:'blue'},
+      {time:'14:30',end:'15:00',name:'迭代进度周会',place:'飞书视频会议',people:['产品设计小组'],tone:'green'},
+      {time:'16:00',end:'16:30',name:'1:1 沟通',place:'线上会议',people:['许言'],tone:'amber'}
+    ]);
+    for(const [offset,ev] of [[1,{time:'11:00',end:'11:30',name:'交互走查',place:'会议室 2B',people:['陈予','林夏'],tone:'blue'}],[2,{time:'15:00',end:'16:00',name:'用户访谈复盘',place:'会议室 3A',people:['许言','陆宁'],tone:'green'}],[5,{time:'10:30',end:'11:30',name:'设计分享会',place:'飞书视频会议',people:['产品设计小组'],tone:'amber'}]]){
+      const d=new Date(y,m,today.getDate()+offset);if(d.getMonth()===m)events.set(key(d),(events.get(key(d))||[]).concat(ev));
+    }
+    let selected=today;
+    const wrap=el('div','sec-grid sec-cal'),cal=secCard(''),agenda=secCard('');
+    const head=el('div','cal-head'),reset=el('button','cal-today','今天');reset.type='button';reset.onclick=()=>{selected=today;paintCal();};
+    head.append(el('strong','',`${y} 年 ${m+1} 月`),reset);
+    const week=el('div','cal-week');for(const w of ['一','二','三','四','五','六','日'])week.append(el('span','',w));
+    const grid=el('div','cal-grid');cal.append(head,week,grid);wrap.append(cal,agenda);
+    function paintCal(){
+      grid.replaceChildren();
+      const first=new Date(y,m,1),lead=(first.getDay()+6)%7,days=new Date(y,m+1,0).getDate(),prevDays=new Date(y,m,0).getDate();
+      for(let i=0;i<lead;i++)grid.append(el('span','cal-day muted',String(prevDays-lead+i+1)));
+      for(let day=1;day<=days;day++){
+        const d=new Date(y,m,day),cell=el('button','cal-day',String(day));cell.type='button';
+        if(d.getTime()===today.getTime())cell.classList.add('today');
+        if(d.getTime()===selected.getTime())cell.classList.add('selected');
+        if(events.has(key(d)))cell.classList.add('has-event');
+        cell.onclick=()=>{selected=d;paintCal();};grid.append(cell);
+      }
+      const rest=(7-(lead+days)%7)%7;for(let i=1;i<=rest;i++)grid.append(el('span','cal-day muted',String(i)));
+      agenda.replaceChildren(el('h3','',`${selected.getMonth()+1} 月 ${selected.getDate()} 日 · 星期${'日一二三四五六'[selected.getDay()]}`));
+      const list=events.get(key(selected))||[];
+      if(!list.length){const empty=el('div','sec-empty');empty.append(tintIcon('calendar-check','#a0a8b4'),el('span','','当天暂无日程'));agenda.append(empty);return;}
+      for(const ev of list){
+        const row=el('div','cal-event'),time=el('div','cal-time');time.append(el('strong','',ev.time),el('small','',`至 ${ev.end}`));
+        const info=el('div','cal-event-main');info.append(el('strong','',ev.name));
+        const meta=el('div','cal-meta');meta.append(tintIcon('map-pin','#8a94a3'),el('span','',ev.place),tintIcon('users','#8a94a3'),el('span','',ev.people.join('、')));
+        info.append(meta);row.append(time,el('i','cal-bar '+(ev.tone||'blue')),info);agenda.append(row);
+      }
+    }
+    paintCal();pane.append(wrap);return;
+  }
+  if(title==='通讯录'){
+    const wrap=el('div','sec-grid sec-two'),contacts=secCard('最近联系'),chats=secCard('我的群组');
+    for(const [who,role,idx] of [['陈予','产品设计 · 交互',2],['周禾','研发 · 客户端',5],['小满','运营 · 内容',groups.findIndex(g=>g[0]==='小满')]]){
+      if(idx<0)continue;
+      const row=el('button','sec-row sec-contact');row.type='button';const body=el('div','sec-row-main');body.append(el('strong','',personName(who)),el('small','',role));
+      row.append(personFace(who),body,icon('message-square'));row.onclick=()=>{section='消息';select(idx);};contacts.append(row);
+    }
+    for(const [idx,count] of [[1,'8 人'],[4,'23 人'],[3,'12 人'],[7,'6 人'],[0,'15 人']]){
+      const row=el('button','sec-row sec-contact');row.type='button';const body=el('div','sec-row-main');body.append(el('strong','',chatName(idx)),el('small','',`${count} · 群聊`));
+      row.append(chatFace(idx),body,icon('message-square'));row.onclick=()=>{section='消息';select(idx);};chats.append(row);
+    }
+    wrap.append(contacts,chats);pane.append(wrap);return;
+  }
+  if(title==='云文档'){
+    const sets={
+      '最近访问':[
+        {icon:'file-text',tint:'#3370ff',name:'产品设计规范 v2.3',meta:'我的空间 · 我 · 今天 10:24'},
+        {icon:'table-2',tint:'#00a870',name:'迭代排期（12 月）',meta:'产品设计小组 · 许言 · 今天 09:12'},
+        {icon:'file-pen-line',tint:'#7f5bea',name:'交互走查清单',meta:'我的空间 · 我 · 昨天 18:02'},
+        {icon:'file-text',tint:'#3370ff',name:'用户访谈记录',meta:'灵感收集 · 林夏 · 12-15'},
+        {icon:'presentation',tint:'#e77c21',name:'设计分享会材料',meta:'产品设计小组 · 陈予 · 12-14'}
+      ],
+      '我的空间':[
+        {icon:'file-text',tint:'#3370ff',name:'产品设计规范 v2.3',meta:'我 · 今天 10:24'},
+        {icon:'file-pen-line',tint:'#7f5bea',name:'交互走查清单',meta:'我 · 昨天 18:02'},
+        {icon:'file-text',tint:'#3370ff',name:'个人周报（12 月）',meta:'我 · 12-14'}
+      ],
+      '共享给我':[
+        {icon:'table-2',tint:'#00a870',name:'迭代排期（12 月）',meta:'许言 共享 · 可编辑 · 今天 09:12'},
+        {icon:'presentation',tint:'#e77c21',name:'设计分享会材料',meta:'陈予 共享 · 可查看 · 12-14'},
+        {icon:'file-text',tint:'#3370ff',name:'用户访谈记录',meta:'林夏 共享 · 可评论 · 12-15'}
+      ]
+    };
+    const list=el('div','sec-list'),draw=key=>list.replaceChildren(...sets[key].map(doc=>secRow(doc.icon,doc.tint,doc.name,doc.meta)));
+    pane.append(sectionTabs(['最近访问','我的空间','共享给我'],'最近访问',draw),list);draw('最近访问');return;
+  }
+  if(title==='多维表格'){
+    const card=el('div','sec-table-card'),head=el('div','sec-table-head'),titleBox=el('div','');
+    titleBox.append(el('strong','','设计交付跟踪'),el('small','','共 5 条记录'));
+    const view=el('span','sec-view');view.append(tintIcon('table-2','#64748b'),'表格视图');head.append(titleBox,view);
+    const table=el('table','sec-table'),thead=el('thead',''),tbody=el('tbody',''),tr=el('tr','');
+    for(const h of ['事项','负责人','状态','截止日期'])tr.append(el('th','',h));thead.append(tr);
+    const statusCls={'已完成':'done','进行中':'doing','待开始':'todo','阻塞':'blocked'};
+    for(const [task,who,status,due] of [['首页视觉稿走查','林夏','已完成','12-15'],['交互稿标注补齐','许言','进行中','12-17'],['组件库整理','陈予','进行中','12-19'],['动效规范初稿','陆宁','待开始','12-22'],['发布前回归检查','周禾','阻塞','12-23']]){
+      const line=el('tr',''),cell=el('td','');cell.append(el('span','sec-status '+statusCls[status],status));
+      line.append(el('td','',task),el('td','',who),cell,el('td','',due));tbody.append(line);
+    }
+    table.append(thead,tbody);card.append(head,table);pane.append(card);return;
+  }
+  if(title==='工作台'){
+    const grid=el('div','sec-apps');
+    for(const [name,glyph,tint] of [['云文档','folder-open','#3370ff'],['多维表格','table-2','#00a870'],['日历','calendar-days','#3370ff'],['任务','list-checks','#e77c21'],['审批','badge-check','#7f5bea'],['视频会议','video','#00a6a6'],['汇报','chart-no-axes-column','#e2564a'],['知识问答','circle-help','#3370ff'],['收藏','star','#e7a521'],['通讯录','contact-round','#4c9293']]){
+      const b=el('button','sec-app');b.type='button';const tile=el('span','sec-tile');tile.append(tintIcon(glyph,tint));b.append(tile,el('span','',name));b.onclick=()=>showSection(name);grid.append(b);
+    }
+    pane.append(grid);return;
+  }
+  if(title==='任务'){
+    const items=[['完成侧栏折叠后的走查','今天 18:00 · 产品设计小组','高',false],['更新产品设计规范 v2.3','明天 12:00 · 我的空间','中',false],['整理访谈记录并归档','12-19 · 灵感收集','中',false],['确认周五分享会议程','12-18 · 产品设计小组','低',false],['补齐交互稿标注','已完成 · 12-16','低',true]];
+    const card=secCard('我负责的'),hint=el('small','sec-hint','');
+    card.querySelector('h3').append(hint);
+    const sync=()=>{hint.textContent=`${items.filter(t=>!t[3]).length} 项待办`;};
+    for(const t of items){
+      const row=el('div','sec-task'+(t[3]?' done':'')),check=el('button','sec-check');check.type='button';check.setAttribute('aria-pressed',String(t[3]));check.setAttribute('aria-label','切换完成状态');check.append(icon('check'));
+      const body=el('div','sec-task-main');body.append(el('strong','',t[0]),el('small','',t[1]));
+      const pri=el('span','sec-pri'+(t[2]==='高'?' high':t[2]==='中'?' mid':''),t[2]);
+      check.onclick=()=>{t[3]=!t[3];row.classList.toggle('done',t[3]);check.setAttribute('aria-pressed',String(t[3]));sync();};
+      row.append(check,body,pri);card.append(row);
+    }
+    sync();pane.append(card);return;
+  }
+  if(title==='审批'){
+    const sets={
+      '待我处理':[
+        ['calendar-days','#3370ff','请假申请','陈予 · 12-17 09:20 · 年假 1 天','待处理','pending'],
+        ['file-key','#7f5bea','云文档权限申请','林夏 · 12-16 17:45 · 编辑权限','待处理','pending'],
+        ['receipt','#00a870','差旅报销','周禾 · 12-16 11:08 · ¥486.00','待处理','pending']
+      ],
+      '我发起的':[
+        ['shopping-cart','#e77c21','设计资源采购申请','我 · 12-15 14:10 · ¥1,280.00','已通过','done'],
+        ['monitor','#3370ff','测试设备借用','我 · 12-11 10:30 · 2 台','已通过','done'],
+        ['video','#00a6a6','外部会议申请','我 · 12-09 16:02 · 12-12 14:00','已驳回','rejected']
+      ]
+    };
+    const list=el('div','sec-list'),draw=key=>list.replaceChildren(...sets[key].map(([glyph,tint,name,meta,status,cls])=>secRow(glyph,tint,name,meta,el('span','sec-status '+cls,status))));
+    pane.append(sectionTabs(['待我处理','我发起的'],'待我处理',draw),list);draw('待我处理');return;
+  }
+  if(title==='视频会议'){
+    const list=el('div','sec-list');
+    for(const [day,meetings] of [['今天',[['14:30','迭代进度周会','许言 发起 · 产品设计小组','30 分钟']]],['明天',[['10:00','设计稿评审','陈予 发起 · 产品设计小组','1 小时'],['15:00','用户访谈复盘','许言 发起 · 林夏、陆宁','45 分钟']]]]){
+      list.append(el('div','sec-group-label',day));
+      for(const [time,name,meta,len] of meetings){
+        const row=el('div','sec-meeting'),tm=el('div','sec-meeting-time');tm.append(el('strong','',time),el('small','',len));
+        const body=el('div','sec-meeting-main');body.append(el('strong','',name),el('small','',meta));
+        row.append(tm,body,el('span','sec-status doing','视频会议'));list.append(row);
+      }
+    }
+    pane.append(list);return;
+  }
+  if(title==='收藏'){
+    const list=el('div','sec-list');
+    for(const [glyph,tint,name,meta] of [['message-square','#3370ff','交互稿更新了，下午一起过一下。','产品设计小组 · 陈予 · 12-16'],['file-text','#00a870','产品设计规范 v2.3','云文档 · 我 · 12-15'],['link','#7f5bea','分享一条设计灵感：留白与层级','灵感收集 · 林夏 · 12-13'],['table-2','#e77c21','迭代排期（12 月）','多维表格 · 许言 · 12-12']])list.append(secRow(glyph,tint,name,meta));
+    pane.append(list);return;
+  }
+  if(title==='知识问答'){
+    const box=el('div','sec-qa'),search=el('label','sec-qa-search'),input=el('input','');
+    input.placeholder='搜索知识库，或直接输入问题';input.setAttribute('aria-label','搜索知识库');search.append(icon('search'),input);
+    const list=el('div','sec-list');
+    for(const [q,tag,a] of [['新成员入职需要开通哪些权限？','入职指引','默认开通云文档、日历和任务权限；研发同事由直属负责人额外提交代码仓库与测试环境权限申请。'],['如何申请云文档的编辑权限？','权限申请','在文档右上角点击分享，添加需要协作的同事并设置为可编辑；跨部门文档需要文档所有者确认。'],['设计稿交付前需要完成哪些检查？','设计流程','确认标注与切图已更新、交互状态齐全、文案经过校对，并在走查清单中完成自检。'],['访客如何加入视频会议？','会议','由会议发起人开启“允许访客加入”，访客通过会议链接填写姓名后即可进入等候室。']]){
+      const item=el('details','sec-faq'),sum=el('summary','');sum.append(el('strong','',q),el('span','sec-pill',tag));item.append(sum,el('p','',a));list.append(item);
+    }
+    input.oninput=()=>{const q=input.value.trim();for(const item of list.children)item.hidden=!item.textContent.includes(q);};
+    box.append(search,list);pane.append(box);return;
+  }
+  if(title==='飞行社'){
+    const feed=el('div','sec-feed');
+    for(const [who,time,text,likes,replies] of [['林夏','2 小时前','分享了一组新的界面配色尝试，整体降低了蓝色饱和度，欢迎拍砖。',12,4],['陆宁','昨天 18:40','周五技术分享的 PPT 已经传到云文档，感兴趣的同学可以提前看看。',8,2],['青团','昨天 15:10','周末手作工坊还有 3 个名额，想来的同学在群里说一声。',15,6]]){
+      const post=el('article','sec-post'),body=el('div','sec-post-main'),head=el('div','sec-post-head');head.append(el('strong','',who),el('small','',time));
+      const acts=el('div','sec-post-actions'),like=el('span',''),talk=el('span','');like.append(icon('heart'),String(likes));talk.append(icon('message-circle'),String(replies));
+      acts.append(like,talk);body.append(head,el('p','',text),acts);post.append(personFace(who),body);feed.append(post);
+    }
+    pane.append(feed);return;
+  }
+  if(title==='汇报'){
+    const list=el('div','sec-list');
+    for(const [glyph,tint,name,meta,status,cls] of [['file-text','#3370ff','设计组周报（12.14–12.18）','林夏 · 提交于 12-17 18:20','已提交','done'],['file-text','#7f5bea','产品设计小组周报（12.14–12.18）','陈予 · 提交于 12-17 17:05','已提交','done'],['file-text','#e77c21','我的周报（12.14–12.18）','我 · 尚未提交','待填写','pending'],['file-text','#00a870','用户访谈复盘汇报','许言 · 提交于 12-16 15:30','已查看','done']])list.append(secRow(glyph,tint,name,meta,el('span','sec-status '+cls,status)));
+    pane.append(list);return;
+  }
+  if(title==='近期下载'){
+    const list=el('div','sec-list');
+    for(const [glyph,tint,name,meta] of [['file-text','#e2564a','产品设计规范 v2.3.pdf','来自 云文档 · 2.4 MB · 今天 10:26'],['file-spreadsheet','#00a870','交互走查清单.xlsx','来自 云文档 · 156 KB · 昨天 18:05'],['file-archive','#e7a521','设计稿标注包.zip','来自 产品设计小组 · 48.2 MB · 12-15'],['file-audio','#7f5bea','用户访谈录音.m4a','来自 灵感收集 · 12.8 MB · 12-14']])list.append(secRow(glyph,tint,name,meta));
+    pane.append(list);return;
+  }
+}
 sections.forEach((name,i)=>{
   const row=i===13?$('downloads'):el('button','navrow');row.title=name;
   const symbol=el('i','rail-icon');symbol.style.backgroundPositionY=-18*i+'px';row.append(symbol,el('span','',name));
@@ -244,12 +442,13 @@ for (const [name,id] of [['精选','layout-grid'],['推荐','sparkles'],['关注
   row.onclick=()=>{section='消息';channel=name;$('shortcuts').hidePopover();render();};
 }
 const menu=$('shortcuts'),more=$('more');document.body.append(menu);
-const sourceAction=el('button','');sourceAction.append(icon('settings-2'),'内容来源');sourceAction.onclick=()=>{menu.hidePopover();editProfile();};menu.append(sourceAction);
+const sourceAction=el('button','');sourceAction.append(icon('settings-2'),'内容来源');sourceAction.onclick=()=>{menu.hidePopover();editProfile();};
+menu.append(sourceAction,el('hr',''),el('div','menu-label','外观'));
 for(const [key,name,glyph] of [['chat','飞书外观','panels-top-left'],['code','Codex','square-terminal'],['wecom','企业微信','messages-square']]){
-  const b=el('button','');b.dataset.mode=key;b.append(icon(glyph),name);menu.append(b);b.onclick=()=>{menu.hidePopover();if(b.getAttribute('aria-pressed')==='true')return;if(!writeValue('desk-mode',key))return;if(window.deskClient?.reload)window.deskClient.reload();else location.reload();};
+  const b=el('button','');b.dataset.mode=key;const check=icon('check');check.classList.add('menu-check');b.append(icon(glyph),el('span','',name),check);menu.append(b);b.onclick=()=>{menu.hidePopover();if(b.getAttribute('aria-pressed')==='true')return;if(!writeValue('desk-mode',key))return;if(window.deskClient?.reload)window.deskClient.reload();else location.reload();};
 }
-const commentsAction=el('button','');commentsAction.append(icon('message-circle'),'讨论');menu.append(commentsAction);commentsAction.onclick=()=>{menu.hidePopover();if($('comments').hidden)$('shares').click();else closeComments();};
-const realFeishu=el('button','');realFeishu.title='打开飞书客户端 (F8)';realFeishu.append(icon('external-link'),'打开飞书客户端');menu.append(realFeishu);realFeishu.onclick=()=>{menu.hidePopover();window.deskClient?.openFeishu?.(false);};
+const commentsAction=el('button','');commentsAction.append(icon('message-circle'),'讨论');menu.append(el('hr',''),commentsAction);commentsAction.onclick=()=>{menu.hidePopover();if($('comments').hidden)$('shares').click();else closeComments();};
+const realFeishu=el('button','');realFeishu.title='打开飞书客户端 (F8)';realFeishu.append(icon('external-link'),el('span','','打开飞书客户端'),el('span','menu-hint','F8'));menu.append(realFeishu);realFeishu.onclick=()=>{menu.hidePopover();window.deskClient?.openFeishu?.(false);};
 window.deskClient?.onClosePreview?.(()=>coverUp());
 document.addEventListener('keydown',e=>{if (!code && e.ctrlKey && e.key.toLowerCase()==='k'){e.preventDefault();showSection('消息');$('query').focus();}});
 document.addEventListener('keydown',e=>{if(e.defaultPrevented)return;if(e.key==='Escape'&&(liveCard||!$('comments').hidden)){e.preventDefault();coverUp();}});
@@ -287,13 +486,7 @@ function render() {
   document.querySelectorAll('.navrow').forEach(n=>{n.classList.toggle('current',n.title===section);n.setAttribute('aria-pressed',String(n.title===section));});
   if (other) {
     $('history').replaceChildren();$('section').querySelector('h2').textContent=section;const pane=$('sectionBody');pane.replaceChildren();
-    if (section==='通讯录'||section==='工作台') {
-      const entries=section==='通讯录'?['陈予','周禾']:['云文档','多维表格','日历','任务','审批'];
-      entries.forEach(name=>{const b=el('button','section-link',name);pane.append(b);b.onclick=()=>{if(section==='通讯录'){section='消息';select(groups.findIndex(g=>g[0]===name));}else showSection(name);};});
-    } else {
-      const empty={'知识问答':'暂无问答记录','日历':'今天没有日程','云文档':'暂无文档','多维表格':'暂无数据表','收藏':'暂无收藏','视频会议':'暂无会议记录','任务':'没有待办任务','飞行社':'暂无动态','汇报':'暂无汇报','审批':'没有待处理的审批','近期下载':'暂无下载记录'};
-      pane.append(el('p','section-empty',empty[section]));
-    }
+    renderSectionBody(pane);$('section').scrollTop=0;
     return;
   }
   if(code){renderDev();return;}
@@ -344,15 +537,23 @@ $('query').oninput=()=>{if(section!=='消息') showSection('消息');else thread
 function closeComments(){document.body.classList.remove('reading-comments');$('comments').hidden=true;$('comments').replaceChildren();}
 function coverUp(){if(liveCard){channel='';render();}else closeComments();}
 $('tabTitle').onclick=closeComments;
+function commentState(title,desc,action){
+  const box=el('div','comments-state');box.append(icon('message-circle'),el('strong','',title));
+  if(desc)box.append(el('p','',desc));
+  if(action){const b=el('button','comments-back',action.label);b.type='button';b.onclick=action.fn;box.append(b);}
+  return box;
+}
 $('shares').onclick=async()=>{
-  const pane=$('comments'),state=el('div','date','正在加载讨论…');pane.replaceChildren(state);pane.hidden=false;document.body.classList.add('reading-comments');
+  const pane=$('comments');pane.hidden=false;document.body.classList.add('reading-comments');
+  const showState=(title,desc,action)=>{const box=commentState(title,desc,action);pane.replaceChildren(box);return box;};
+  const state=showState('正在加载讨论…','');
   const guest=liveCard?.querySelector('webview');
-  if(guest?.partition==='persist:xhs'){state.textContent='内容详情中可查看讨论';const back=panelButton('收起讨论',closeComments);state.append(back);return;}
-  if(!guest || !liveCard.matches('.resizable.ready')){state.textContent='请先打开一条分享内容';return;}
+  if(guest?.partition==='persist:xhs'){showState('当前内容请在预览中查看讨论','小红书笔记的讨论内嵌在详情页右侧。',{label:'收起讨论',fn:closeComments});return;}
+  if(!guest || !liveCard.matches('.resizable.ready')){showState('还没有可查看的讨论','先打开一条分享内容，再回来查看大家的讨论。',{label:'返回会话',fn:closeComments});return;}
   try {
     const {video,rows:result,end}=await guest.executeJavaScript(`(${readVideoComments})()`);
     if(!state.isConnected) return;
-    if(!result.length){state.textContent='暂无讨论';return;}
+    if(!result.length){showState('暂无讨论','这条内容还没有人留言。',{label:'返回会话',fn:closeComments});return;}
     const header=el('div','comment-heading'),sort=el('div','comment-sort'),list=el('div','comment-list');
     const count=el('small',''),nextPage=el('button','comment-next',end?'没有更多内容了':'加载更多内容');nextPage.disabled=!!end;
     header.append(el('strong','','讨论'),count,sort);pane.replaceChildren(header,list,nextPage);
@@ -376,7 +577,7 @@ $('shares').onclick=async()=>{
       for(const item of sort.children) item.setAttribute('aria-pressed',String(item===b));
       order=label;paint();pane.scrollTop=0;
     };}sort.firstChild.click();
-  }catch{if(state.isConnected) state.textContent='讨论未能加载，点击讨论重试';}
+  }catch{if(state.isConnected) showState('讨论未能加载','网络可能不稳定，请稍后重试。',{label:'重新加载',fn:()=>{closeComments();$('shares').click();}});}
 };
 document.querySelector('form').onsubmit=e=>{
   e.preventDefault();const input=$('compose'), text=input.value.trim();if (!text) return;
