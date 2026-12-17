@@ -31,13 +31,20 @@
 
 点聊天右上角的 **编辑**（Codex 皮肤是铅笔图标）进入编辑模式，可以直接修改标题、群公告、发言人、消息文字、卡片标题，点击头像可以更换头像；消息还会出现删除按钮。改完点 **完成** 或按 `Esc` 退出。
 
-也可以点右上角 **…** → **群设置**：里面有 **编辑名称、头像和消息** 和 **管理聊天记录** 两个入口。聊天记录面板会列出当前会话的全部消息，点垃圾桶可删掉某一条，点 **＋ 新增** 可补一条记录（发送人、时间、内容都能自己填），按平时的群聊来模拟即可。
+飞书和企业微信还可以点右上角 **…** → **群设置**：里面有 **编辑名称、头像和消息** 和 **管理聊天记录** 两个入口。聊天记录面板会列出当前会话的全部消息，点垃圾桶可删掉某一条，点 **＋ 新增** 可补一条记录（发送人、时间、内容都能自己填），按平时的群聊来模拟即可。
 
 修改只保存在当前皮肤，按皮肤分开存储。
 
-![编辑模式](docs/screenshots/edit-mode.png)
+<p align="center">
+  <img src="docs/screenshots/edit-mode.png" width="32%" alt="飞书编辑模式" />
+  <img src="docs/screenshots/edit-mode-wecom.png" width="32%" alt="企业微信编辑模式" />
+  <img src="docs/screenshots/edit-mode-codex.png" width="32%" alt="Codex 编辑模式" />
+</p>
 
-![管理聊天记录](docs/screenshots/chat-records.png)
+<p align="center">
+  <img src="docs/screenshots/chat-records.png" width="49%" alt="飞书管理聊天记录" />
+  <img src="docs/screenshots/chat-records-wecom.png" width="49%" alt="企业微信管理聊天记录" />
+</p>
 
 ## 快捷键
 
