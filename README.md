@@ -8,6 +8,16 @@
   <img src="docs/screenshots/skin-wecom.png" width="32%" alt="企业微信外观" />
 </p>
 
+## 下载安装
+
+到 [Releases](https://github.com/Suroof/slack-off/releases) 页面下载对应系统的安装包，双击安装即可：
+
+- **Windows**：`Desk-Messages-Setup-x.y.z.exe`
+- **macOS**：`Desk-Messages-x.y.z-mac-arm64.dmg`（Apple 芯片）或 `-mac-x64.dmg`（Intel 芯片）
+- **Linux**：`Desk-Messages-x.y.z-linux-x64.AppImage` 或 `.deb`
+
+> 安装包未做代码签名：Windows 首次运行若提示「已保护你的电脑」，点 **更多信息 → 仍要运行**；macOS 首次打开请右键应用 → **打开**。
+
 ## 切换皮肤
 
 点左上角的 **＋** 按钮，在菜单里选 **飞书外观 / Codex / 企业微信**，界面会自动刷新成对应皮肤。三套皮肤的数据各自独立保存，互不影响。
@@ -60,3 +70,13 @@
 npm install
 npm start
 ```
+
+打包安装包（产物输出到 `dist/`）：
+
+```bash
+npm run dist:win     # Windows NSIS 安装包
+npm run dist:mac     # macOS dmg / zip（需在 macOS 上打包）
+npm run dist:linux   # Linux AppImage / deb
+```
+
+推送 `v*` 标签（如 `git tag v1.0.0 && git push origin v1.0.0`）会触发 GitHub Actions 自动构建三端安装包并发布到 Releases。

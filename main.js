@@ -1,5 +1,7 @@
 const { app, BrowserWindow, Menu, session, ipcMain, shell, dialog, screen } = require('electron');
 
+app.setPath('userData', require('node:path').join(app.getPath('appData'), 'desk-messages'));
+
 let desk;
 let launching=false;
 async function openFeishu(silent){
@@ -20,7 +22,8 @@ function mediaPartition(value) {
   } catch { return false; }
 }
 app.whenReady().then(() => {
-  Menu.setApplicationMenu(null);
+  if(process.platform==='darwin')Menu.setApplicationMenu(Menu.buildFromTemplate([{label:app.name,submenu:[{role:'about'},{type:'separator'},{role:'hide'},{role:'hideOthers'},{role:'unhide'},{type:'separator'},{role:'quit'}]},{label:'编辑',submenu:[{role:'undo'},{role:'redo'},{type:'separator'},{role:'cut'},{role:'copy'},{role:'paste'},{role:'selectAll'}]},{label:'窗口',submenu:[{role:'minimize'},{role:'zoom'},{role:'close'}]}]));
+  else Menu.setApplicationMenu(null);
   const work = screen.getPrimaryDisplay().workAreaSize;
   desk = new BrowserWindow({ width: Math.min(1410, Math.max(480, work.width - 24)), height: Math.min(910, Math.max(360, work.height - 24)), minWidth: 480, minHeight: 360, center: true, titleBarStyle: 'hidden', titleBarOverlay: { color: '#e8edf7', symbolColor: '#444c59', height: 30 }, webPreferences: { webviewTag: true, preload:require('node:path').join(__dirname,'desk-preload.js') } });
   shortcuts(desk.webContents);ipcMain.on('open-feishu',(e,silent)=>{if(e.sender===desk.webContents&&e.senderFrame===desk.webContents.mainFrame)openFeishu(silent===true);});

@@ -1,8 +1,95 @@
 {
   "name": "desk-messages",
+  "productName": "Desk Messages",
   "version": "1.0.0",
+  "description": "把刷抖音、逛小红书藏进飞书 / Codex / 企业微信界面里的桌面应用",
+  "author": {
+    "name": "Suroof",
+    "email": "suroof@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/Suroof/slack-off",
   "private": true,
   "main": "main.js",
-  "scripts": { "start": "electron ." },
-  "devDependencies": { "electron": "39.8.10", "lucide-static": "0.468.0" }
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux"
+  },
+  "dependencies": {
+    "lucide-static": "0.468.0"
+  },
+  "devDependencies": {
+    "electron": "39.8.10",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.suroof.desk-messages",
+    "productName": "Desk Messages",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "**/*",
+      "!docs/**",
+      "!dist/**",
+      "!build/**",
+      "!.github/**",
+      "!node_modules/lucide-static/dist/**",
+      "!node_modules/lucide-static/font/**"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "Desk-Messages-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Desk Messages",
+      "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.productivity",
+      "artifactName": "Desk-Messages-${version}-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "build/icons",
+      "category": "Utility",
+      "maintainer": "Suroof <suroof@users.noreply.github.com>",
+      "artifactName": "Desk-Messages-${version}-linux-${arch}.${ext}"
+    }
+  }
 }
