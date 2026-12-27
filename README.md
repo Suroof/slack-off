@@ -14,7 +14,7 @@
 
 - **Windows**：`Desk-Messages-Setup-x.y.z.exe`
 - **macOS**：`Desk-Messages-x.y.z-mac-arm64.dmg`（Apple 芯片）或 `-mac-x64.dmg`（Intel 芯片）
-- **Linux**：`Desk-Messages-x.y.z-linux-x64.AppImage` 或 `.deb`
+- **Linux**：`Desk-Messages-x.y.z-linux-x86_64.AppImage` 或 `Desk-Messages-x.y.z-linux-amd64.deb`
 
 > 安装包未做代码签名：Windows 首次运行若提示「已保护你的电脑」，点 **更多信息 → 仍要运行**；macOS 首次打开请右键应用 → **打开**。
 
