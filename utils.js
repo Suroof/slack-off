@@ -80,3 +80,24 @@ function readSkinnedValue(name, fallback, legacy) {
 function writeSkinnedValue(name, value) {
   return writeValue(skinnedKey(name), value);
 }
+function localDateKey(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function earlierTime(i) {
+  const m = 11 * 60 + 34 + i * 2;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+}
+function displayTime(entry) {
+  const time = entry.time || '';
+  if (entry.date && entry.date !== localDateKey()) return `${entry.date.slice(5).replace('-', '/')}${time ? ' ' + time : ''}`;
+  return time;
+}
+function chatTimeline(chatIndex) {
+  const today = localDateKey();
+  const earlier = (discussions[chatIndex] || []).map(([who, text, ack], i) => ({ who, text, ack, time: earlierTime(i), discussionIndex: i }));
+  const stored = records[chatIndex].map((msg, i) => ({ ...msg, recordIndex: i }));
+  return [...earlier, ...stored]
+    .map((entry, order) => ({ entry, order, key: `${entry.date || today}T${entry.time || '00:00'}` }))
+    .sort((a, b) => a.key.localeCompare(b.key) || a.order - b.order)
+    .map((item) => item.entry);
+}

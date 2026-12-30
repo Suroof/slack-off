@@ -1,8 +1,8 @@
 function drawNotice(){
-  const text=groupPrefs[active]?.notice??groups[active][3],bar=$('notice'),body=el('div','notice-copy'),by=el('small','','由 '),who=groupPrefs[active]?.notice!==undefined?'我':records[active][0]?.who||'我';
+  const prefs=groupPrefs[active]||{},text=prefs.notice??groups[active][3],bar=$('notice'),body=el('div','notice-copy'),by=el('small','','由 '),who=prefs.noticeBy??(records[active][0]?.who||'我');
   const textNode=el('div','notice-text'+(text?'':' empty'),text||'');
-  if(editing){textNode.addEventListener('input',()=>textNode.classList.toggle('empty',!textNode.innerText.trim()));makeEditable(textNode,value=>{groupPrefs[active]={...groupPrefs[active],notice:value};savePrefs();textNode.classList.toggle('empty',!value);},{multiline:true,allowEmpty:true});}
-  by.append(personLabel(who),' 置顶');body.append(textNode,by);const close=el('button','');close.title='收起置顶公告';close.append(icon('x'));close.onclick=()=>bar.style.display='none';bar.replaceChildren(icon('arrow-up'),body,close);bar.style.display=text||editing?'flex':'none';
+  if(editing){textNode.addEventListener('input',()=>textNode.classList.toggle('empty',!textNode.innerText.trim()));makeEditable(textNode,value=>{const next={...groupPrefs[active],notice:value};if(!next.noticeBy)next.noticeBy=who;next.noticeHidden=false;groupPrefs[active]=next;savePrefs();textNode.classList.toggle('empty',!value);},{multiline:true,allowEmpty:true});}
+  by.append(personLabel(who),' 置顶');body.append(textNode,by);const close=el('button','');close.title='收起置顶公告';close.append(icon('x'));close.onclick=()=>{groupPrefs[active]={...groupPrefs[active],noticeHidden:true};savePrefs();bar.style.display='none';};bar.replaceChildren(icon('arrow-up'),body,close);bar.style.display=editing||(text&&!prefs.noticeHidden)?'flex':'none';
 }
 function richBubble(msg){
   const bubble=el('div','bubble'),text=el('span','bubble-text');for(const part of msg.text.split(/(https?:\/\/[^\s]+|@[\w\u4e00-\u9fff]+)/g)){

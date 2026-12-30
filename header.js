@@ -26,12 +26,15 @@ function openPanel(anchor,title,mode='auto'){
   const r=anchor.getBoundingClientRect();panel.style.top=r.bottom+6+'px';panel.style.left=Math.max(6,Math.min(r.left,innerWidth-panel.offsetWidth-8))+'px';return panel;
 }
 function panelButton(label,fn){const b=el('button','panel-action',label);b.onclick=fn;return b;}
+function openFilePicker(file){window.deskClient?.fileDialog?.(true);file.click();}
+function closeFilePicker(){window.deskClient?.fileDialog?.(false);}
 async function cropAvatar(file){const img=await createImageBitmap(file),size=Math.min(img.width,img.height),c=document.createElement('canvas');c.width=c.height=128;c.getContext('2d').drawImage(img,(img.width-size)/2,(img.height-size)/2,size,size,0,0,128,128);img.close();return c.toDataURL('image/webp',.9);}
 function editProfile(){
   const p=openPanel(code?$('more'):$('account'),'账号与头像'),input=el('input',''),file=el('input',''),preview=el('b','avatar avatar-preview');paintFace(preview);
   input.value=profile.text;input.maxLength=4;input.setAttribute('aria-label','头像文字');input.placeholder='头像文字';file.type='file';file.accept='image/*';file.hidden=true;let photo=profile.photo;
   input.oninput=()=>{photo='';preview.textContent=input.value;};
-  file.onchange=async()=>{const selected=file.files[0];if(!selected)return;try{photo=await cropAvatar(selected);const thumb=el('img','face-photo');thumb.src=photo;preview.replaceChildren(thumb);}catch{file.value='';preview.textContent='图片无效';}};
+  file.onchange=async()=>{const selected=file.files[0];if(!selected)return;try{photo=await cropAvatar(selected);const thumb=el('img','face-photo');thumb.src=photo;preview.replaceChildren(thumb);}catch{file.value='';preview.textContent='图片无效';}finally{closeFilePicker();}};
+  file.addEventListener('cancel',()=>{closeFilePicker();file.value='';});
   const picker=el('select','');picker.setAttribute('aria-label','内容来源');for(const name of Object.keys(sources))picker.append(new Option(name,name,false,name===source));
   const tip=el('small','panel-hint','');
   function syncSource(){tip.textContent=`将打开${picker.value}网页版，扫码后自动保持登录`;}
@@ -40,7 +43,7 @@ function editProfile(){
   save.className='profile-confirm';p.querySelector('.panel-title').append(save);
   input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)save.click();};
   const login=panelButton('账号登录',()=>{applySource();section='消息';channel='账号';render();});login.classList.add('panel-login');login.prepend(icon('qr-code'));
-  const upload=panelButton('上传图片',()=>file.click());upload.classList.add('panel-upload');upload.prepend(icon('upload'));
+  const upload=panelButton('上传图片',()=>openFilePicker(file));upload.classList.add('panel-upload');upload.prepend(icon('upload'));
   picker.onchange=syncSource;syncSource();
   const choice=el('label','profile-source','内容来源');choice.append(picker);
   const line=el('div','profile-edit');line.append(preview,input);
@@ -56,7 +59,11 @@ function openGroupTool(key,anchor){
     for(const n of names){const row=el('div','member-row'),face=personFace(n);if(editing){face.classList.add('editable-face');face.title='点击更换头像';face.onclick=()=>chooseFace(photo=>setPersonPhoto(n,photo));}row.append(face,personLabel(n));p.append(row);}
     const field=el('input','');field.placeholder='添加本地成员';p.append(field,panelButton('添加',()=>{const n=field.value.trim();if(!n||names.has(n))return;(prefs.added??=[]).push(n);save();openGroupTool(key,anchor);}));
   }else if(key==='群设置'){
-    const field=el('textarea','');field.value=prefs.notice??g[3];field.setAttribute('aria-label','群公告');p.append(el('small','','群公告'),field,panelButton('保存',()=>{prefs.notice=field.value.trim();save();drawNotice();p.hidePopover();}));
+    const field=el('textarea','');field.value=prefs.notice??g[3];field.setAttribute('aria-label','群公告');
+    const saveNotice=()=>{prefs.notice=field.value.trim();prefs.noticeHidden=false;if(!prefs.noticeBy)prefs.noticeBy=records[active][0]?.who||'我';save();drawNotice();p.hidePopover();};
+    const saveBtn=panelButton('保存',saveNotice);saveBtn.className='profile-confirm';p.querySelector('.panel-title').append(saveBtn);
+    field.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();saveNotice();}};
+    p.append(el('small','','群公告'),field);
     const editBtn=panelButton(editing?'完成编辑':'编辑名称、头像和消息',()=>{p.hidePopover();if(!editing)toggleEditing();});editBtn.prepend(icon('pencil'));
     const listBtn=panelButton('管理聊天记录',()=>openRecordsPanel(anchor));listBtn.prepend(icon('list'));
     p.append(el('hr',''),editBtn,listBtn);
@@ -65,14 +72,13 @@ function openGroupTool(key,anchor){
 function openRecordsPanel(anchor,view='list'){
   const p=openPanel(anchor,view==='form'?'新增聊天记录':'聊天记录','auto');p.classList.add('records-panel');
   const place=()=>{const r=anchor.getBoundingClientRect(),w=p.offsetWidth;p.style.left=Math.max(6,Math.min(r.right-w,innerWidth-w-8))+'px';p.style.top=Math.max(6,Math.min(r.bottom+6,innerHeight-Math.min(p.offsetHeight,innerHeight-12)-6))+'px';};
-  const earlier=(discussions[active]||[]).map(([who,text,ack],i)=>({who,text,time:'11:'+String(34+i*2),discussionIndex:i}));
-  const stored=records[active].map((msg,i)=>({...msg,recordIndex:i}));
+  const entries=chatTimeline(active);
   if(view==='list'){
     const add=el('button','profile-confirm records-add');add.type='button';add.append(icon('plus'),el('span','','新增'));add.onclick=()=>openRecordsPanel(anchor,'form');p.querySelector('.panel-title').append(add);
     const list=el('div','records-list');
-    for(const entry of [...earlier,...stored]){
+    for(const entry of entries){
       const row=el('div','records-item'),main=el('div','records-main'),head=el('div','records-head');
-      head.append(el('strong','',personName(entry.who)),el('time','',entry.time||''));
+      head.append(el('strong','',personName(entry.who)),el('time','',displayTime(entry)));
       main.append(head,el('p','',entry.url?'[内容分享] '+entry.text:entry.text));
       const del=el('button','records-del');del.type='button';del.title='删除这条消息';del.setAttribute('aria-label','删除消息：'+(entry.text||'').slice(0,20));del.append(icon('trash-2'));
       del.onclick=()=>{if(entry.discussionIndex!==undefined){discussions[active].splice(entry.discussionIndex,1);saveDiscussions();}else{records[active].splice(entry.recordIndex,1);saveRecords();}render();openRecordsPanel(anchor,'list');};
@@ -85,6 +91,7 @@ function openRecordsPanel(anchor,view='list'){
     const raw=[...new Set(['我',...records[active].map(m=>m.who),...(discussions[active]||[]).map(m=>m[0])])];
     const datalist=el('datalist','');datalist.id='record-senders';raw.forEach(r=>{const o=document.createElement('option');o.value=personName(r);datalist.append(o);});
     const whoInput=el('input','');whoInput.value='我';whoInput.setAttribute('aria-label','发送人');whoInput.placeholder='发送人，可直接输入新名字';whoInput.setAttribute('list',datalist.id);
+    const dateInput=el('input','');dateInput.type='date';dateInput.setAttribute('aria-label','日期');dateInput.value=localDateKey();
     const timeInput=el('input','');timeInput.type='time';timeInput.setAttribute('aria-label','时间');timeInput.value=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
     const area=el('textarea','');area.placeholder='输入聊天内容';area.setAttribute('aria-label','聊天内容');
     const field=(label,control)=>{const wrap=el('label','records-field');wrap.append(el('small','',label),control);return wrap;};
@@ -93,13 +100,64 @@ function openRecordsPanel(anchor,view='list'){
     function submit(){
       const text=area.value.trim();if(!text){area.focus();return;}
       const shown=whoInput.value.trim()||'我',who=shown==='我'?'我':raw.find(r=>personName(r)===shown)||shown;
-      records[active].push({who,time:timeInput.value||timeInput.defaultValue,text});saveRecords();channel='';render();openRecordsPanel(anchor,'list');
+      records[active].push({who,time:timeInput.value||timeInput.defaultValue,date:dateInput.value||localDateKey(),text});saveRecords();channel='';render();openRecordsPanel(anchor,'list');
     }
     area.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();submit();}};
-    p.append(datalist,field('发送人',whoInput),field('时间',timeInput),field('内容',area),actions);
+    const dateTime=el('div','records-datetime');dateTime.append(field('日期',dateInput),field('时间',timeInput));
+    p.append(datalist,field('发送人',whoInput),dateTime,field('内容',area),actions);
     place();area.focus();return;
   }
   place();
+}
+const defaultAppSettings={bossKey:'CommandOrControl+Shift+H',panicTemplate:'excel',autoHide:true};
+const appSettings=(()=>{let saved=null;try{saved=window.deskClient?.getSettings?.();}catch{}return {...defaultAppSettings,...(saved&&typeof saved==='object'?saved:{})};})();
+function saveAppSettings(patch){let result;try{result=window.deskClient?.saveSettings?.(patch);}catch{}if(!result||typeof result!=='object')return {ok:false,error:'设置保存失败'};if(result.settings)Object.assign(appSettings,result.settings);return result;}
+function prettyHotkey(accel){return String(accel||'').split('+').map(part=>{if(part==='CommandOrControl')return /Mac|iPhone|iPad/.test(navigator.platform)?'⌘':'Ctrl';if(part==='Command')return '⌘';if(part==='Control')return 'Ctrl';if(part==='Alt')return /Mac/.test(navigator.platform)?'⌥':'Alt';if(part==='Shift')return 'Shift';if(part==='Space')return 'Space';return part;}).join(' + ');}
+const modifierKeys=['Control','Meta','Alt','Shift','CapsLock','Dead','ContextMenu'];
+function keyToAccel(e){
+  if(modifierKeys.includes(e.key))return null;
+  const mods=[];if(e.ctrlKey||e.metaKey)mods.push('CommandOrControl');if(e.altKey)mods.push('Alt');if(e.shiftKey)mods.push('Shift');
+  let key=e.key;
+  if(/^F(?:[1-9]|1[0-2])$/.test(key)){}
+  else if(/^[a-zA-Z0-9]$/.test(key)){if(!mods.length)return null;key=key.toUpperCase();}
+  else if(key===' '){if(!mods.length)return null;key='Space';}
+  else return null;
+  return [...mods,key].join('+');
+}
+function openSecurityPanel(anchor){
+  const p=openPanel(anchor,'安全伪装','auto');p.classList.add('settings-panel');
+  const hint=el('small','panel-hint',''),keyBtn=el('button','hotkey-btn');keyBtn.type='button';keyBtn.title='点击后按下新的组合键';keyBtn.setAttribute('aria-label','老板键');
+  let recording=false;
+  const paintKey=()=>keyBtn.replaceChildren(el('kbd','',prettyHotkey(appSettings.bossKey)),el('span','','点击修改'));
+  const refreshHint=()=>{if(appSettings.bossKeyOk===false)hint.textContent='当前快捷键不可用：'+(appSettings.bossKeyError||'已被其他程序占用')+'，请重新设置';else hint.textContent='任意窗口下按老板键会立刻切到应急遮罩，再按一次或按 Esc 恢复';};
+  paintKey();refreshHint();
+  function stopRecord(){if(!recording)return;recording=false;keyBtn.classList.remove('recording');try{window.deskClient?.pauseBossKey?.(false);}catch{}paintKey();}
+  keyBtn.onclick=()=>{if(recording)return;recording=true;keyBtn.classList.add('recording');keyBtn.replaceChildren(el('span','','请按下快捷键…'));try{window.deskClient?.pauseBossKey?.(true);}catch{}keyBtn.focus();};
+  keyBtn.onkeydown=e=>{
+    if(!recording)return;
+    e.preventDefault();e.stopPropagation();
+    if(e.key==='Escape'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey){stopRecord();refreshHint();return;}
+    if(modifierKeys.includes(e.key)){hint.textContent='请继续按下字母、数字或 F1–F12 完成组合';return;}
+    if(e.key==='F8'){hint.textContent='F8 已用于打开工作客户端，请换一个按键';return;}
+    const accel=keyToAccel(e);
+    if(!accel){hint.textContent='请使用 Ctrl / Alt / Shift 搭配字母或数字，或按 F1–F12';return;}
+    stopRecord();
+    const result=saveAppSettings({bossKey:accel});
+    paintKey();refreshHint();
+    if(!result.ok)hint.textContent=result.error||'快捷键已被其他程序占用，请换一个';
+  };
+  keyBtn.onblur=()=>{if(recording){stopRecord();refreshHint();}};
+  const template=el('select','');template.setAttribute('aria-label','应急遮罩样式');
+  for(const [value,label] of [['excel','仿 Excel 表格'],['word','仿 Word 文档'],['terminal','仿终端命令']])template.append(new Option(label,value,false,appSettings.panicTemplate===value));
+  template.onchange=()=>{const result=saveAppSettings({panicTemplate:template.value});if(!result.ok){template.value=appSettings.panicTemplate;return;}p.hidePopover();panicReturnToSecurity=true;showPanic();};
+  const auto=el('input','');auto.type='checkbox';auto.checked=appSettings.autoHide!==false;auto.setAttribute('aria-label','失焦自动切换遮罩');
+  auto.onchange=()=>{const result=saveAppSettings({autoHide:auto.checked});if(!result.ok)auto.checked=appSettings.autoHide!==false;};
+  const autoRow=el('label','settings-switch');autoRow.append(auto,el('span','','窗口失焦时自动切换遮罩'));
+  const test=panelButton('预览当前遮罩',()=>{p.hidePopover();panicReturnToSecurity=true;showPanic();});test.prepend(icon('eye'));
+  const head=el('div','settings-head');head.append(el('strong','','老板键'),el('span','','任意窗口可用'));
+  const label=text=>el('small','settings-label',text);
+  p.append(head,keyBtn,hint,el('hr',''),label('失焦自动隐藏'),autoRow,el('small','panel-hint','切到其他窗口约 0.3 秒后自动切换；回到窗口按 Esc 或老板键恢复'),el('hr',''),label('应急遮罩样式'),template,test,el('small','panel-hint','切换样式会立即预览，按 Esc 返回设置；F8 仍用于打开工作客户端，未安装时自动降级为应急遮罩'));
+  const r=anchor.getBoundingClientRect();p.style.top=Math.max(6,Math.min(r.bottom+6,innerHeight-p.offsetHeight-8))+'px';p.style.left=Math.max(6,Math.min(r.left,innerWidth-p.offsetWidth-8))+'px';
 }
 function initHeader(){
   $('account').title='个人头像';$('account').onclick=editProfile;

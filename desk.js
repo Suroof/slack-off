@@ -1,4 +1,5 @@
 document.querySelectorAll('[data-icon]').forEach(i => i.replaceWith(icon(i.dataset.icon)));
+if (window.deskClient?.platform === 'darwin') document.body.classList.add('darwin');
 const groups = [
   ['吃饭啦','餐','#dfaa42','外卖红黑榜每周五更新','今天午休有人一起出去吃吗？'],
   ['产品设计小组','设','#8675bb','周五同步本周设计稿','交互稿更新了，下午一起过一下。'],
@@ -56,58 +57,261 @@ const defaultDevTasks=[
   ['调整侧栏布局','窄窗口里，能否先收起会话列表，保留消息正文？','可以。把折叠条件放在布局层，让正文始终占据剩余宽度，切换时不用重新挂载会话。','desk.css','@media (max-width: 680px) {\n  .inbox { display: none; }\n}','先看主窗口的网格，再看会话列表的折叠条件。','窄窗口布局'],
   ['检查会话持久化','关闭窗口后，下次启动还可以沿用登录会话吗？','登录和播放需要使用同一个持久化分区。验证时要完整退出并重启应用，再检查账号状态。','main.js','const video = session.fromPartition("persist:video");\nawait video.cookies.flushStore();','先核对登录窗口和播放窗口使用的会话分区。','会话持久化']
 ];
-const devTasks=readSkinnedJSON('tasks',null,v=>Array.isArray(v)&&v.every(t=>Array.isArray(t)&&t.length>=7&&t.slice(0,7).every(x=>typeof x==='string')))||cloneData(defaultDevTasks);
+const devRoles=['user','assistant','tool','check'];
+function threadFromTask(task,time){
+  const [title,prompt,answer,file,sample,intro,check]=task;
+  return {title,time,turns:[
+    {role:'user',text:prompt,time},
+    {role:'assistant',text:intro,time},
+    {role:'tool',text:file,code:sample,time},
+    {role:'check',text:check,time},
+    {role:'assistant',text:answer,time}
+  ]};
+}
+const defaultDevThreads=defaultDevTasks.map((task,i)=>threadFromTask(task,['10:47','10:25','10:12'][i]||'10:00'));
+function cleanTurns(turns){
+  if(!Array.isArray(turns))return [];
+  return turns.filter(t=>t&&typeof t==='object'&&devRoles.includes(t.role)&&typeof t.text==='string').map(t=>{
+    const out={role:t.role,text:t.text,time:typeof t.time==='string'?t.time:''};
+    if(t.role==='tool'&&typeof t.code==='string')out.code=t.code;
+    if(typeof t.url==='string')out.url=t.url;
+    return out;
+  });
+}
+function cleanThreads(raw){
+  if(!Array.isArray(raw))return null;
+  const list=raw.filter(t=>t&&typeof t==='object'&&typeof t.title==='string').map(t=>({title:t.title||'新对话',time:typeof t.time==='string'?t.time:'',turns:cleanTurns(t.turns)}));
+  return list.length?list:null;
+}
+const legacyDevTasks=readSkinnedJSON('tasks',null,v=>Array.isArray(v)&&v.every(t=>Array.isArray(t)&&t.length>=7&&t.slice(0,7).every(x=>typeof x==='string')),'dev-tasks');
+const legacyDevNotes=readSkinnedJSON('notes',{},v=>v&&typeof v==='object'&&!Array.isArray(v),'dev-notes');
+const devThreads=(()=>{
+  const stored=cleanThreads(readSkinnedJSON('threads',null,()=>true,'dev-threads'));
+  if(stored)return stored;
+  if(legacyDevTasks){
+    const list=legacyDevTasks.map((task,i)=>threadFromTask(task,['10:47','10:25','10:12'][i]||'10:00'));
+    for(const [key,notes] of Object.entries(legacyDevNotes||{})){
+      const index=Number(key);
+      if(!Number.isInteger(index)||!list[index]||!Array.isArray(notes))continue;
+      for(const note of notes){if(note&&typeof note.text==='string'){const turn={role:'user',text:note.text,time:''};if(typeof note.url==='string')turn.url=note.url;list[index].turns.push(turn);}}
+    }
+    list.migrated=true;
+    return list;
+  }
+  return cloneData(defaultDevThreads);
+})();
+if(devThreads.migrated){delete devThreads.migrated;saveThreads();}
 let devIndex=0;
-let devProject=readSkinnedValue('project','diy',null)||'diy';
-const devNotes=readSkinnedJSON('notes',{},v=>v&&typeof v==='object'&&!Array.isArray(v),'dev-notes');
-for(const key of Object.keys(devNotes))devNotes[key]=Array.isArray(devNotes[key])?devNotes[key].filter(n=>n&&typeof n==='object'&&typeof n.text==='string'&&(n.url===undefined||typeof n.url==='string')):[];
+{const savedDev=Number(readSkinnedValue('dev-thread','0',null));if(Number.isInteger(savedDev)&&savedDev>=0&&savedDev<devThreads.length)devIndex=savedDev;}
+let devProject=readSkinnedValue('project','diy',null)||'diy',filterDevThreads=()=>{};
+function nowTime(){const d=new Date();return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');}
+function newThread(title='新对话'){return {title,time:nowTime(),turns:[]};}
 function initDev(){
-  const search=el('label','dev-search dev-only'),input=el('input','');input.placeholder='搜索线程';input.setAttribute('aria-label','搜索线程');search.append(icon('search'),input);$('recent').before(search);
-  input.oninput=()=>{for(const row of $('threads').querySelectorAll('.dev-project .thread'))row.hidden=!row.textContent.includes(input.value.trim());};
+  const wrap=el('div','dev-search-row dev-only'),search=el('label','dev-search'),input=el('input','');input.placeholder='搜索线程';input.setAttribute('aria-label','搜索线程');search.append(icon('search'),input);
+  const addThread=el('button','dev-new');addThread.type='button';addThread.title='新建会话';addThread.setAttribute('aria-label','新建会话');addThread.append(icon('plus'));addThread.onclick=()=>openCodexPanel(addThread,'thread');
+  wrap.append(search,addThread);$('recent').before(wrap);
+  input.oninput=()=>filterDevThreads();
   const tabs=el('nav','dev-only');tabs.id='devTabs';tabs.setAttribute('aria-label','开发线程');document.querySelector('main header').after(tabs);
   const tools=el('div','dev-controls dev-only'),preview=el('button','');preview.type='button';preview.title='添加预览';preview.setAttribute('aria-label',preview.title);preview.append(icon('plus'));preview.onclick=()=>{channel='推荐';render();};
   const picker=el('label','dev-model'),model=el('select','');model.setAttribute('aria-label','模型');const models=['GPT-6.2','GPT-6.1','GPT-5'];for(const name of models)model.add(new Option(name,name));const savedModel=readSkinnedValue('model','GPT-6.2','dev-model');model.value=models.includes(savedModel)?savedModel:'GPT-6.2';model.onchange=()=>writeSkinnedValue('model',model.value);picker.append(icon('orbit'),model,icon('chevron-down'));
   const workspace=el('span','dev-workspace');workspace.append(icon('folder-open'),devProject);tools.append(preview,picker,workspace);$('compose').after(tools);
 }
 function renderDev() {
-  const [title,prompt,answer,file,sample,intro,check]=devTasks[devIndex];
+  if(!devThreads[devIndex])devIndex=0;
+  writeSkinnedValue('dev-thread',String(devIndex));
+  const thread=devThreads[devIndex]||newThread();
   $('threads').replaceChildren();
   const project=el('details','dev-project'),label=el('summary',''),projectLabel=el('span','dev-project-label',devProject);label.append(icon('folder'),projectLabel);project.open=true;project.append(label);$('threads').append(project);
   const tabs=$('devTabs');tabs.replaceChildren();
-  devTasks.forEach(([name],i)=>{for(const [parent,cls] of [[project,'thread'],[tabs,'dev-tab']]){const row=el('button',cls+(devIndex===i?' selected':''));row.append(icon(parent===tabs?'command':'circle'),el('span','thread-label',name));row.setAttribute('aria-current',String(devIndex===i));row.onclick=()=>{if(i===devIndex)return;devIndex=i;channel='';$('compose').value='';render();};parent.append(row);}});
-  document.querySelector('.dev-search input').oninput();
-  const projectName=el('span','dev-project-name',devProject),threadName=el('span','dev-thread-name',title);
+  devThreads.forEach((item,i)=>{
+    for(const [parent,cls] of [[project,'thread'],[tabs,'dev-tab']]){
+      const row=el('button',cls+(devIndex===i?' selected':''));
+      row.append(icon(parent===tabs?'command':'circle'),el('span','thread-label',item.title));
+      row.setAttribute('aria-current',String(devIndex===i));
+      row.title=parent===tabs?'右键管理会话记录':'点击切换；右键管理会话记录';
+      row.onclick=()=>{if(i===devIndex)return;devIndex=i;channel='';$('compose').value='';render();};
+      row.oncontextmenu=e=>{e.preventDefault();openCodexPanel(row,'detail',i);};
+      parent.append(row);
+    }
+  });
+  const empty=el('div','threads-empty dev-empty','未找到相关线程');$('threads').append(empty);
+  filterDevThreads=()=>{
+    const q=document.querySelector('.dev-search input').value.trim();let shown=0;
+    for(const row of $('threads').querySelectorAll('.dev-project .thread')){row.hidden=!row.textContent.includes(q);if(!row.hidden)shown++;}
+    empty.hidden=!q||shown>0;
+  };
+  filterDevThreads();
+  const projectName=el('span','dev-project-name',devProject),threadName=el('span','dev-thread-name',thread.title);
   $('name').replaceChildren(icon('panel-left'),projectName,el('span','',' / '),threadName);$('notice').style.display='none';$('compose').placeholder='给 Agent 发消息…';
   if(editing){
     makeEditable(projectName,value=>{devProject=value;writeSkinnedValue('project',devProject);const workspace=document.querySelector('.dev-workspace');if(workspace)workspace.lastChild.textContent=devProject;setTimeout(render,0);});
-    makeEditable(threadName,value=>{devTasks[devIndex][0]=value;saveTasks();setTimeout(render,0);});
+    makeEditable(threadName,value=>{thread.title=value;saveThreads();setTimeout(render,0);});
   }
-  const history=$('history'),promptText=el('span','',prompt),question=el('p','dev-prompt');question.append(promptText);
-  const reply=el('article','dev-answer'),introText=el('span','',intro),introLine=el('p','');introLine.append(introText);
-  const block=el('details','dev-file'),summary=el('summary','');summary.append(icon('file-code-2'),'读取 ');
-  const fileText=el('span','dev-file-name',file);summary.append(fileText,icon('chevron-down'));
-  const code=el('pre','',sample);block.append(summary,code);
-  const checkText=el('span','',check),checkLine=el('strong','');checkLine.append(checkText);
-  const answerText=el('span','',answer),answerLine=el('p','');answerLine.append(answerText);
-  reply.append(introLine,block,checkLine,answerLine);
-  if(editing){
-    summary.onclick=e=>{if(e.target.closest('.editing-text'))e.preventDefault();};
-    makeEditable(promptText,value=>{devTasks[devIndex][1]=value;saveTasks();},{multiline:true});
-    makeEditable(introText,value=>{devTasks[devIndex][5]=value;saveTasks();},{multiline:true});
-    makeEditable(fileText,value=>{devTasks[devIndex][3]=value;saveTasks();});
-    makeEditable(code,value=>{devTasks[devIndex][4]=value;saveTasks();},{multiline:true,trim:false});
-    makeEditable(checkText,value=>{devTasks[devIndex][6]=value;saveTasks();});
-    makeEditable(answerText,value=>{devTasks[devIndex][2]=value;saveTasks();},{multiline:true});
+  const history=$('history');history.replaceChildren();
+  let lastReply=null;
+  const replyBlock=()=>{if(!lastReply){lastReply=el('article','dev-answer');history.append(lastReply);}return lastReply;};
+  thread.turns.forEach(turn=>{
+    if(turn.role==='user'){
+      lastReply=null;
+      const text=el('span','',turn.text),question=el('p','dev-prompt');question.append(text);
+      if(editing)makeEditable(text,value=>{turn.text=value;saveThreads();},{multiline:true});
+      if(turn.url){const b=el('button','dev-preview','预览附件');question.append(b);b.onclick=()=>openMedia(question,turn.url,'播放');}
+      history.append(question);
+      return;
+    }
+    const reply=replyBlock();
+    if(turn.role==='assistant'){
+      const text=el('span','',turn.text),line=el('p','');line.append(text);
+      if(editing)makeEditable(text,value=>{turn.text=value;saveThreads();},{multiline:true});
+      reply.append(line);
+    }else if(turn.role==='tool'){
+      const block=el('details','dev-file'),summary=el('summary','');summary.append(icon('file-code-2'),'读取 ');
+      const fileText=el('span','dev-file-name',turn.text);summary.append(fileText,icon('chevron-down'));
+      const code=el('pre','',turn.code||'');block.append(summary,code);
+      if(editing){
+        summary.onclick=e=>{if(e.target.closest('.editing-text'))e.preventDefault();};
+        makeEditable(fileText,value=>{turn.text=value;saveThreads();});
+        makeEditable(code,value=>{turn.code=value;saveThreads();},{multiline:true,trim:false});
+      }
+      reply.append(block);
+    }else{
+      const text=el('span','',turn.text),line=el('strong','');line.append(text);
+      if(editing)makeEditable(text,value=>{turn.text=value;saveThreads();},{multiline:true});
+      reply.append(line);
+    }
+  });
+  const lastThreadReply=[...history.querySelectorAll('.dev-answer')].at(-1);
+  if(lastThreadReply){
+    const replyText=thread.turns.filter(t=>t.role!=='user').map(t=>t.role==='tool'?(t.code||t.text):t.text).filter(Boolean).join('\n\n');
+    const actions=el('div','dev-actions'),copy=el('button','');copy.title='复制回复';copy.setAttribute('aria-label',copy.title);copy.append(icon('copy'));
+    copy.onclick=async()=>{
+      try{
+        await navigator.clipboard.writeText(replyText);
+        copy.classList.add('copied');copy.title='已复制';copy.setAttribute('aria-label','已复制');copy.replaceChildren(icon('check'),el('span','','已复制'));
+        clearTimeout(copy._timer);copy._timer=setTimeout(()=>{if(!copy.isConnected)return;copy.classList.remove('copied');copy.title='复制回复';copy.setAttribute('aria-label','复制回复');copy.replaceChildren(icon('copy'));},1500);
+      }catch{copy.title='复制失败，请手动选择文本';}
+    };
+    actions.append(copy,icon('command'),'Codex');lastThreadReply.append(actions);
   }
-  const actions=el('div','dev-actions'),copy=el('button','');copy.title='复制回复';copy.setAttribute('aria-label',copy.title);copy.append(icon('copy'));copy.onclick=()=>{const answerNow=devTasks[devIndex][2],sampleNow=devTasks[devIndex][4];navigator.clipboard.writeText(answerNow+'\n\n'+sampleNow);};actions.append(copy,icon('command'),'Codex');reply.append(actions);
   const preview=el('button','dev-preview');preview.append(icon('play'),'运行预览');preview.onclick=()=>{channel='推荐';render();};
-  history.replaceChildren(question,reply);if(channel) openMedia(reply,feeds[channel],channel);else reply.append(preview);
-  for(const note of devNotes[devIndex]||[]){const p=el('p','dev-prompt'),text=el('span','',note.text);p.append(text);if(editing)makeEditable(text,value=>{note.text=value;saveNotes();});history.append(p);if(note.url){const b=el('button','dev-preview','预览附件');p.append(b);b.onclick=()=>openMedia(p,note.url,'播放');}}
+  if(channel){
+    const target=lastThreadReply||el('article','dev-answer');
+    if(!lastThreadReply)history.append(target);
+    openMedia(target,feeds[channel],channel);
+  }else if(lastThreadReply)lastThreadReply.append(preview);
+  else history.append(el('p','records-empty','这个会话还没有记录，在下方输入框发送消息开始对话'));
   history.scrollTop=history.scrollHeight;
+}
+function roleName(role){return role==='user'?'User':role==='assistant'?'Assistant':role==='tool'?'Tool':'Check';}
+function openCodexPanel(anchor,view='list',threadIndex=devIndex,turnIndex=null){
+  const p=openPanel(anchor,view==='list'?'管理会话记录':view==='detail'?'管理会话':view==='thread'?'新增会话':turnIndex===null?'新增轮次':'编辑轮次','auto');
+  p.classList.add('records-panel','codex-records');
+  const place=()=>{const r=anchor.getBoundingClientRect(),w=p.offsetWidth,h=p.offsetHeight;p.style.left=Math.max(6,Math.min(r.left,innerWidth-w-8))+'px';p.style.top=Math.max(6,Math.min(r.bottom+6,innerHeight-Math.min(h,innerHeight-12)-6))+'px';};
+  const backButton=onBack=>{const b=el('button','records-back');b.type='button';b.title='返回';b.setAttribute('aria-label','返回');b.append(icon('arrow-left'));b.onclick=onBack;return b;};
+  const setTitle=(...nodes)=>p.querySelector('.panel-title').replaceChildren(...nodes);
+  if(view==='list'){
+    const add=el('button','profile-confirm records-add');add.type='button';add.append(icon('plus'),el('span','','新增'));add.onclick=()=>openCodexPanel(anchor,'thread');
+    setTitle(el('strong','','管理会话记录'),add);
+    const list=el('div','records-list');
+    devThreads.forEach((thread,i)=>{
+      const row=el('div','records-item clickable'),badge=el('span','records-role role-thread'),main=el('div','records-main'),head=el('div','records-head');
+      badge.append(icon('message-square'));
+      head.append(el('strong','',thread.title||'新对话'),el('time','',thread.time||''));
+      const first=thread.turns.find(t=>t.role==='user')||thread.turns[0];
+      const preview=first?(first.role==='tool'?'读取 '+first.text:first.text).replace(/\s+/g,' ').slice(0,42):'';
+      main.append(head,el('p','',thread.turns.length?`${thread.turns.length} 条记录${preview?' · '+preview:''}`:'暂无记录'));
+      const del=el('button','records-del');del.type='button';del.title='删除会话';del.setAttribute('aria-label','删除会话：'+thread.title);del.append(icon('trash-2'));
+      del.onclick=e=>{e.stopPropagation();if(devThreads.length<=1){devThreads[0]=newThread();devIndex=0;}else{devThreads.splice(i,1);if(i<devIndex)devIndex--;else if(i===devIndex)devIndex=Math.min(devIndex,devThreads.length-1);}channel='';saveThreads();render();openCodexPanel(anchor,'list');};
+      row.title='点击管理这条会话的记录';row.onclick=()=>openCodexPanel(anchor,'detail',i);
+      row.append(badge,main,del);list.append(row);
+    });
+    p.append(el('small','panel-hint','点会话管理轮次，点垃圾桶删除整个会话'),list);
+    place();return;
+  }
+  const thread=devThreads[threadIndex];
+  if(!thread){openCodexPanel(anchor,'list');return;}
+  if(view==='detail'){
+    const back=backButton(()=>openCodexPanel(anchor,'list'));
+    const add=el('button','profile-confirm records-add');add.type='button';add.append(icon('plus'),el('span','','新增'));add.onclick=()=>openCodexPanel(anchor,'turn',threadIndex);
+    setTitle(back,el('strong','','管理会话'),add);
+    const titleInput=el('input','');titleInput.value=thread.title;titleInput.setAttribute('aria-label','会话标题');
+    const timeInput=el('input','');timeInput.type='time';timeInput.value=thread.time||'';timeInput.setAttribute('aria-label','会话时间');
+    const commit=()=>{const title=titleInput.value.trim()||thread.title||'新对话',time=timeInput.value;if(title===thread.title&&time===thread.time)return;thread.title=title;thread.time=time;saveThreads();render();openCodexPanel(anchor,'detail',threadIndex);};
+    titleInput.onchange=commit;timeInput.onchange=commit;
+    const meta=el('div','records-meta'),fTitle=el('label','records-field inline'),fTime=el('label','records-field inline time');
+    fTitle.append(el('small','','标题'),titleInput);fTime.append(el('small','','时间'),timeInput);meta.append(fTitle,fTime);
+    const list=el('div','records-list');
+    thread.turns.forEach((turn,ti)=>{
+      const row=el('div','records-item clickable'),badge=el('span','records-role role-'+turn.role,roleName(turn.role).slice(0,1)),main=el('div','records-main'),head=el('div','records-head');
+      head.append(el('strong','',roleName(turn.role)),el('time','',turn.time||''));
+      main.append(head,el('p','',(turn.role==='tool'?'读取 ':'')+turn.text));
+      const del=el('button','records-del');del.type='button';del.title='删除这条记录';del.setAttribute('aria-label','删除'+roleName(turn.role)+'记录');del.append(icon('trash-2'));
+      del.onclick=e=>{e.stopPropagation();thread.turns.splice(ti,1);saveThreads();render();openCodexPanel(anchor,'detail',threadIndex);};
+      row.title='点击编辑角色、时间和内容';row.onclick=()=>openCodexPanel(anchor,'turn',threadIndex,ti);
+      row.append(badge,main,del);list.append(row);
+    });
+    if(!list.childElementCount)list.append(el('div','records-empty','这个会话还没有记录，点右上角「新增」补一条'));
+    p.append(meta,el('small','panel-hint','点某条记录可改角色、时间和内容；点垃圾桶删除'),list);
+    place();return;
+  }
+  if(view==='turn'){
+    const turn=turnIndex===null?null:thread.turns[turnIndex];
+    if(turnIndex!==null&&!turn){openCodexPanel(anchor,'detail',threadIndex);return;}
+    const back=backButton(()=>openCodexPanel(anchor,'detail',threadIndex));
+    setTitle(back,el('strong','',turn?'编辑轮次':'新增轮次'));
+    const roleSel=el('select','');roleSel.setAttribute('aria-label','角色');
+    for(const [value,label] of [['user','User · 用户提问'],['assistant','Assistant · 助手回复'],['tool','Tool · 读取文件 / 工具输出'],['check','Check · 校验结果']])roleSel.append(new Option(label,value,false,(turn?turn.role:'user')===value));
+    const timeInput=el('input','');timeInput.type='time';timeInput.value=turn?.time||nowTime();timeInput.setAttribute('aria-label','时间');
+    const contentLabel=el('small','','内容'),content=el('textarea','');content.value=turn?.text||'';content.placeholder='输入内容';content.setAttribute('aria-label','内容');
+    const codeArea=el('textarea','');codeArea.value=turn?.code||'';codeArea.placeholder='工具输出或代码片段';codeArea.setAttribute('aria-label','工具输出');
+    const codeWrap=el('label','records-field');codeWrap.append(el('small','','工具输出 / 代码片段（可选）'),codeArea);
+    const sync=()=>{const isTool=roleSel.value==='tool';codeWrap.hidden=!isTool;contentLabel.textContent=isTool?'文件 / 工具名':'内容';};
+    roleSel.onchange=sync;sync();
+    const field=(labelNode,control)=>{const wrap=el('label','records-field');wrap.append(labelNode,control);return wrap;};
+    const actions=el('div','records-actions'),cancel=panelButton('取消',()=>openCodexPanel(anchor,'detail',threadIndex)),confirm=panelButton('保存',submit);
+    cancel.classList.add('records-cancel');confirm.classList.add('records-confirm');actions.append(cancel,confirm);
+    function submit(){
+      const text=content.value.trim();if(!text){content.focus();return;}
+      const role=roleSel.value,time=timeInput.value||nowTime();
+      if(turn){
+        turn.role=role;turn.text=text;turn.time=time;
+        if(role==='tool'){if(codeArea.value.trim())turn.code=codeArea.value.replace(/\s+$/,'');else delete turn.code;}
+        else delete turn.code;
+      }else{
+        const next={role,text,time};
+        if(role==='tool'&&codeArea.value.trim())next.code=codeArea.value.replace(/\s+$/,'');
+        thread.turns.push(next);
+      }
+      saveThreads();render();openCodexPanel(anchor,'detail',threadIndex);
+    }
+    content.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();submit();}};
+    p.append(field(el('small','','角色'),roleSel),field(el('small','','时间'),timeInput),field(contentLabel,content),codeWrap,actions);
+    place();content.focus();return;
+  }
+  if(view==='thread'){
+    setTitle(backButton(()=>openCodexPanel(anchor,'list')),el('strong','','新增会话'));
+    const titleInput=el('input','');titleInput.placeholder='例如：检查支付回调';titleInput.setAttribute('aria-label','会话标题');
+    const timeInput=el('input','');timeInput.type='time';timeInput.value=nowTime();timeInput.setAttribute('aria-label','会话时间');
+    const promptArea=el('textarea','');promptArea.placeholder='首条提问（可选）';promptArea.setAttribute('aria-label','首条提问');
+    const replyArea=el('textarea','');replyArea.placeholder='首条回复（可选）';replyArea.setAttribute('aria-label','首条回复');
+    const field=(label,control)=>{const wrap=el('label','records-field');wrap.append(el('small','',label),control);return wrap;};
+    const actions=el('div','records-actions'),cancel=panelButton('取消',()=>openCodexPanel(anchor,'list')),confirm=panelButton('创建',submit);
+    cancel.classList.add('records-cancel');confirm.classList.add('records-confirm');actions.append(cancel,confirm);
+    function submit(){
+      const title=titleInput.value.trim()||'新对话',time=timeInput.value||nowTime(),prompt=promptArea.value.trim()||'帮我检查一下当前功能的实现。',reply=replyArea.value.trim();
+      const turns=[{role:'user',text:prompt,time}];
+      if(reply)turns.push({role:'assistant',text:reply,time});
+      devThreads.unshift({title,time,turns});devIndex=0;channel='';$('compose').value='';saveThreads();render();openCodexPanel(anchor,'detail',0);
+    }
+    promptArea.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();submit();}};
+    p.append(field('标题',titleInput),field('时间',timeInput),field('首条提问',promptArea),field('首条回复',replyArea),actions);
+    place();titleInput.focus();return;
+  }
+  openCodexPanel(anchor,'list');
 }
 const savedMode = localStorage.getItem('desk-mode');
 let active = 0, code = savedMode === 'code', wecom = savedMode === 'wecom', editing = false;
-let channel = '', liveCard;
+let channel = '', liveCard, panicShown = false, panicCover = null, windowSkin = '', panicReturnToSecurity = false;
 const sources = {抖音:{ '精选':'https://www.douyin.com/jingxuan', '推荐':'https://www.douyin.com/?recommend=1&disable_offline=1&from_nav=1', '关注':'https://www.douyin.com/follow', '账号':'https://www.douyin.com/' },小红书:{'推荐':'https://www.xiaohongshu.com/explore','账号':'https://www.xiaohongshu.com/'}};
 const savedSource=localStorage.getItem('desk-source');
 let source=Object.hasOwn(sources,savedSource)?savedSource:'抖音',feeds=sources[source];
@@ -118,8 +322,7 @@ function saveRecords(){writeSkinnedJSON('records',records);}
 function saveDiscussions(){writeSkinnedJSON('discussions',discussions);}
 function savePeople(){writeSkinnedJSON('people',people);}
 function savePrefs(){writeSkinnedJSON('group-prefs',groupPrefs);}
-function saveTasks(){writeSkinnedJSON('tasks',devTasks);}
-function saveNotes(){writeSkinnedJSON('notes',devNotes);}
+function saveThreads(){writeSkinnedJSON('threads',devThreads);}
 function hashName(name){let h=0;for(const ch of name)h=(h*31+ch.codePointAt(0))>>>0;return h;}
 function personName(who){return who==='我'?(profile.text||'我'):people[who]?.name||who;}
 function personColor(who){return people[who]?.color||colors[who]||palette[hashName(who)%palette.length];}
@@ -134,9 +337,10 @@ function personLabel(name,cls='person-name'){
 }
 function chooseFace(apply){
   const file=el('input','');file.type='file';file.accept='image/*';file.hidden=true;document.body.append(file);
-  file.onchange=async()=>{const picked=file.files[0];if(!picked)return;try{apply(await cropAvatar(picked));}catch{file.value='';}finally{file.remove();}};
-  file.addEventListener('cancel',()=>file.remove(),{once:true});
-  file.click();
+  const done=()=>{closeFilePicker();file.remove();};
+  file.onchange=async()=>{const picked=file.files[0];if(!picked){done();return;}try{apply(await cropAvatar(picked));}catch{file.value='';}finally{done();}};
+  file.addEventListener('cancel',done,{once:true});
+  openFilePicker(file);
 }
 function setPersonPhoto(who,photo){
   if(who==='我'){profile.photo=photo;writeSkinnedJSON('profile',profile);document.querySelectorAll('.own-face').forEach(paintFace);}
@@ -184,7 +388,7 @@ function initEdit(){
   document.addEventListener('keydown',e=>{if(e.defaultPrevented)return;if(e.key==='Escape'&&editing&&!liveCard&&$('comments').hidden){e.preventDefault();toggleEditing();}});
 }
 const pinnedNames='周末计划|手作工坊|读书角|晨间电台|海报小组|散步地图|小满|青团|白露|晴川|纸飞机|留声室|花园日记|拾光集|插画角|观影室|相册整理|南星|溪石|风铃|阿蓝|小柚|灯塔|云帆|浅墨|晚晴|米粒|小舟|春分|共享书架|画材交换|夏至|远山|纸上旅行|青禾|小桐|茶话会|木棉'.split('|');
-const recentRows=[['春日市集','小满','摊位地图画好了，大家看下入口放哪边','10:47'],['手作工坊','青团','试印的两张明信片已经晾干了','10:25'],['插画联展','米粒','@小满 周日一起去挂画吗？','10:22','外部'],['午后放映室','晴川','这周五放映的短片选好了','10:12'],['街角读书会','白露','下次带一本喜欢的短篇集来吧','11:02'],['小满','小满','窗台那盆薄荷冒新叶了','10:05'],['周末散步','小舟','桥边集合，记得带水','08:04'],['活动提醒','日程助手','今天下午有一场纸艺分享','08:00','机器人'],['折叠的会话','消息助手','有 4 个会话有新消息','']];
+const recentRows=[['春日市集','小满','摊位地图画好了，大家看下入口放哪边','10:47'],['手作工坊','青团','试印的两张明信片已经晾干了','10:25'],['插画联展','米粒','@小满 周日一起去挂画吗？','10:22','外部'],['午后放映室','晴川','这周五放映的短片选好了','10:12'],['街角读书会','白露','下次带一本喜欢的短篇集来吧','11:02'],['小满','小满','窗台那盆薄荷冒新叶了','10:05'],['周末散步','小舟','桥边集合，记得带水','08:04'],['活动提醒','日程助手','今天下午有一场纸艺分享','08:00','机器人']];
 const recentStart=groups.length,pinOnly=new Set();
 const fillerTexts=['好的，收到。','晚点再聊。','嗯，先这样。'];
 function addConversation(name,who,text,time){
@@ -201,8 +405,9 @@ function editChat(i,anchor){
   input.value=chatName(i);input.setAttribute('aria-label','会话名称');file.type='file';file.accept='image/*';file.hidden=true;preview.append(chatFace(i));line.append(preview,input);
   const save=panelButton('确认',()=>{const name=input.value.trim();if(!name){input.focus();return;}groupPrefs[i]={...groupPrefs[i],name,photo};savePrefs();p.hidePopover();const pin=$('pins').querySelector(`[data-chat="${i}"]`);if(pin)paintPin(pin);threads();if(i===active){paintChatHeader(i);$('compose').placeholder='发送给 '+name;}});
   save.className='profile-confirm';p.querySelector('.panel-title').append(save);input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)save.click();};
-  file.onchange=async()=>{if(!file.files[0])return;save.disabled=true;try{photo=await cropAvatar(file.files[0]);const img=el('img','conversation-photo');img.src=photo;preview.replaceChildren(img);}catch{preview.textContent='图片无效';}finally{save.disabled=false;}};
-  p.append(line,file,panelButton('上传图片',()=>file.click()),panelButton('取消',()=>p.hidePopover()));p.style.top=Math.min(anchor.getBoundingClientRect().bottom+6,innerHeight-p.offsetHeight-6)+'px';input.select();
+  file.onchange=async()=>{if(!file.files[0]){closeFilePicker();return;}save.disabled=true;try{photo=await cropAvatar(file.files[0]);const img=el('img','conversation-photo');img.src=photo;preview.replaceChildren(img);}catch{preview.textContent='图片无效';}finally{save.disabled=false;closeFilePicker();}};
+  file.addEventListener('cancel',()=>closeFilePicker());
+  p.append(line,file,panelButton('上传图片',()=>openFilePicker(file)),panelButton('取消',()=>p.hidePopover()));p.style.top=Math.min(anchor.getBoundingClientRect().bottom+6,innerHeight-p.offsetHeight-6)+'px';input.select();
 }
 function paintPin(pin){const i=Number(pin.dataset.chat);pin.title=chatName(i)+' · 右键编辑';pin.replaceChildren(chatFace(i),el('span','',chatName(i)));}
 function paintChatHeader(i){
@@ -216,6 +421,8 @@ function paintChatHeader(i){
   $('name').replaceChildren(span);
 }
 recentRows.forEach(([name,who,text,time])=>addConversation(name,who,text,time));
+const foldedChats=[recentStart+3,recentStart+4,recentStart+6,recentStart+7],foldedSet=new Set(foldedChats);
+{const savedActive=Number(readSkinnedValue('active-chat','0',null));if(Number.isInteger(savedActive)&&savedActive>=0&&savedActive<groups.length)active=savedActive;}
 groups[recentStart+1][3]='周六下午试做明信片，纸和印泥都在靠窗的桌上。';
 pinnedNames.forEach((name,tile)=>{const existing=tile===1?recentStart+1:tile===6?recentStart+5:-1,i=existing<0?addConversation(name,'','',''):existing;
   if(existing<0)pinOnly.add(i);
@@ -352,7 +559,8 @@ function renderSectionBody(pane){
     pane.append(grid);return;
   }
   if(title==='任务'){
-    const items=[['完成侧栏折叠后的走查','今天 18:00 · 产品设计小组','高',false],['更新产品设计规范 v2.3','明天 12:00 · 我的空间','中',false],['整理访谈记录并归档','12-19 · 灵感收集','中',false],['确认周五分享会议程','12-18 · 产品设计小组','低',false],['补齐交互稿标注','已完成 · 12-16','低',true]];
+    const taskState=readSkinnedJSON('task-state',{},v=>v&&typeof v==='object'&&!Array.isArray(v));
+    const items=[['完成侧栏折叠后的走查','今天 18:00 · 产品设计小组','高',false],['更新产品设计规范 v2.3','明天 12:00 · 我的空间','中',false],['整理访谈记录并归档','12-19 · 灵感收集','中',false],['确认周五分享会议程','12-18 · 产品设计小组','低',false],['补齐交互稿标注','已完成 · 12-16','低',true]].map(t=>{const saved=taskState[t[0]];return typeof saved==='boolean'?[t[0],t[1],t[2],saved]:t;});
     const card=secCard('我负责的'),hint=el('small','sec-hint','');
     card.querySelector('h3').append(hint);
     const sync=()=>{hint.textContent=`${items.filter(t=>!t[3]).length} 项待办`;};
@@ -360,7 +568,7 @@ function renderSectionBody(pane){
       const row=el('div','sec-task'+(t[3]?' done':'')),check=el('button','sec-check');check.type='button';check.setAttribute('aria-pressed',String(t[3]));check.setAttribute('aria-label','切换完成状态');check.append(icon('check'));
       const body=el('div','sec-task-main');body.append(el('strong','',t[0]),el('small','',t[1]));
       const pri=el('span','sec-pri'+(t[2]==='高'?' high':t[2]==='中'?' mid':''),t[2]);
-      check.onclick=()=>{t[3]=!t[3];row.classList.toggle('done',t[3]);check.setAttribute('aria-pressed',String(t[3]));sync();};
+      check.onclick=()=>{t[3]=!t[3];taskState[t[0]]=t[3];writeSkinnedJSON('task-state',taskState);row.classList.toggle('done',t[3]);check.setAttribute('aria-pressed',String(t[3]));sync();};
       row.append(check,body,pri);card.append(row);
     }
     sync();pane.append(card);return;
@@ -405,8 +613,9 @@ function renderSectionBody(pane){
     for(const [q,tag,a] of [['新成员入职需要开通哪些权限？','入职指引','默认开通云文档、日历和任务权限；研发同事由直属负责人额外提交代码仓库与测试环境权限申请。'],['如何申请云文档的编辑权限？','权限申请','在文档右上角点击分享，添加需要协作的同事并设置为可编辑；跨部门文档需要文档所有者确认。'],['设计稿交付前需要完成哪些检查？','设计流程','确认标注与切图已更新、交互状态齐全、文案经过校对，并在走查清单中完成自检。'],['访客如何加入视频会议？','会议','由会议发起人开启“允许访客加入”，访客通过会议链接填写姓名后即可进入等候室。']]){
       const item=el('details','sec-faq'),sum=el('summary','');sum.append(el('strong','',q),el('span','sec-pill',tag));item.append(sum,el('p','',a));list.append(item);
     }
-    input.oninput=()=>{const q=input.value.trim();for(const item of list.children)item.hidden=!item.textContent.includes(q);};
-    box.append(search,list);pane.append(box);return;
+    input.oninput=()=>{const q=input.value.trim();let shown=0;for(const item of list.children){item.hidden=!item.textContent.includes(q);if(!item.hidden)shown++;}empty.hidden=!q||shown>0;};
+    const empty=el('div','sec-empty sec-qa-empty');empty.hidden=true;empty.append(tintIcon('search','#a0a8b4'),el('span','','没有找到相关问题'));
+    box.append(search,list,empty);pane.append(box);return;
   }
   if(title==='飞行社'){
     const feed=el('div','sec-feed');
@@ -443,45 +652,215 @@ for (const [name,id] of [['精选','layout-grid'],['推荐','sparkles'],['关注
 }
 const menu=$('shortcuts'),more=$('more');document.body.append(menu);
 const sourceAction=el('button','');sourceAction.append(icon('settings-2'),'内容来源');sourceAction.onclick=()=>{menu.hidePopover();editProfile();};
-menu.append(sourceAction,el('hr',''),el('div','menu-label','外观'));
+const securityAction=el('button','');securityAction.append(icon('shield-check'),'安全伪装');securityAction.onclick=()=>{menu.hidePopover();openSecurityPanel(more);};
+menu.append(sourceAction,securityAction,el('hr',''),el('div','menu-label','外观'));
 for(const [key,name,glyph] of [['chat','飞书外观','panels-top-left'],['code','Codex','square-terminal'],['wecom','企业微信','messages-square']]){
   const b=el('button','');b.dataset.mode=key;const check=icon('check');check.classList.add('menu-check');b.append(icon(glyph),el('span','',name),check);menu.append(b);b.onclick=()=>{menu.hidePopover();if(b.getAttribute('aria-pressed')==='true')return;if(!writeValue('desk-mode',key))return;if(window.deskClient?.reload)window.deskClient.reload();else location.reload();};
 }
+const codeRecordsHr=el('hr',''),codeRecords=el('button','');codeRecords.append(icon('list'),'管理会话记录');codeRecords.onclick=()=>{menu.hidePopover();openCodexPanel(more,'list');};menu.append(codeRecordsHr,codeRecords);
 const commentsAction=el('button','');commentsAction.append(icon('message-circle'),'讨论');menu.append(el('hr',''),commentsAction);commentsAction.onclick=()=>{menu.hidePopover();if($('comments').hidden)$('shares').click();else closeComments();};
-const realFeishu=el('button','');realFeishu.title='打开飞书客户端 (F8)';realFeishu.append(icon('external-link'),el('span','','打开飞书客户端'),el('span','menu-hint','F8'));menu.append(realFeishu);realFeishu.onclick=()=>{menu.hidePopover();window.deskClient?.openFeishu?.(false);};
+const realFeishu=el('button','');const realFeishuLabel=el('span','','打开飞书客户端');realFeishu.title='打开飞书客户端 (F8)';realFeishu.append(icon('external-link'),realFeishuLabel,el('span','menu-hint','F8'));menu.append(realFeishu);realFeishu.onclick=()=>{menu.hidePopover();window.deskClient?.openFeishu?.(false);};
 window.deskClient?.onClosePreview?.(()=>coverUp());
 document.addEventListener('keydown',e=>{if (!code && e.ctrlKey && e.key.toLowerCase()==='k'){e.preventDefault();showSection('消息');$('query').focus();}});
 document.addEventListener('keydown',e=>{if(e.defaultPrevented)return;if(e.key==='Escape'&&(liveCard||!$('comments').hidden)){e.preventDefault();coverUp();}});
+function openFoldPanel(anchor){
+  const p=openPanel(anchor,'折叠的会话');p.classList.add('fold-panel');
+  p.append(el('small','panel-hint','已折叠的会话不会弹出提醒，点击可进入查看'));
+  for(const i of foldedChats){
+    const last=records[i].at(-1),b=panelButton('',()=>{p.hidePopover();select(i);}),text=el('span','fold-item-text');
+    b.classList.add('fold-item');text.append(el('strong','',chatName(i)),el('small','',last?personName(last.who)+'：'+(last.url?'[内容分享]':last.text):'暂无消息'));b.append(chatFace(i),text);p.append(b);
+  }
+  const r=anchor.getBoundingClientRect();p.style.top=Math.max(6,Math.min(r.bottom+6,innerHeight-p.offsetHeight-8))+'px';p.style.left=Math.max(6,Math.min(r.left,innerWidth-p.offsetWidth-8))+'px';
+}
 function threads() {
   $('threads').replaceChildren();
-  const order=groups.map((_,i)=>i);order.push(...order.splice(0,recentStart));
+  const q=$('query').value.trim(),order=groups.map((_,i)=>i);order.push(...order.splice(0,recentStart));
   order.forEach(i=>{const g=groups[i];
-    if (!code && !chatName(i).includes($('query').value.trim())) return;
-    if (!code && pinOnly.has(i) && i!==active && !$('query').value.trim()) return;
-    const last=records[i].at(-1);if(!last && i!==active && !$('query').value.trim())return;
+    if (!code && !chatName(i).includes(q)) return;
+    if (!code && !wecom && foldedSet.has(i) && !q && i!==active) return;
+    if (!code && pinOnly.has(i) && i!==active && !q) return;
+    const last=records[i].at(-1);if(!last && i!==active && !q)return;
     const row=el('button','thread'+(i===active?' selected':'')),info=el('div',''),tag=recentRows[i-recentStart]?.[4],face=chatFace(i);
     info.append(el('time','',last?.time),el('span','',chatName(i)));if(tag)info.append(el('em','thread-tag',tag));info.append(el('small','',last?personName(last.who)+'：'+(last.url?'[内容分享]':last.text):''));
     if(editing){face.classList.add('editable-face');face.title='点击更换头像';face.onclick=e=>{e.stopPropagation();chooseFace(photo=>setChatPhoto(i,photo));};}
     row.append(face,info);row.title=chatName(i)+' · 右键编辑';row.onclick=()=>select(i);row.oncontextmenu=e=>{e.preventDefault();editChat(i,row);};$('threads').append(row);
   });
+  if(!code&&!wecom&&!q){
+    const row=el('button','thread fold-thread'),face=avatar('','#93a0b0'),info=el('div','');face.classList.add('fold-icon');face.append(icon('archive'));
+    info.append(el('strong','','折叠的会话'),el('small','',`${foldedChats.length} 个会话`));
+    row.append(face,info);row.title='查看折叠的会话';row.onclick=()=>openFoldPanel(row);$('threads').append(row);
+  }
+  if(q && !$('threads').children.length) $('threads').append(el('div','threads-empty','未找到相关会话'));
 }
 function setCaption(){$('recent').textContent=code?'Workspaces':wecom?'最近会话':'近期会话';}
+function applySkinChrome(skin){
+  if(windowSkin!==skin){windowSkin=skin;window.deskClient?.setWindowSkin?.(skin);}
+  if(panicShown)return;
+  const colors=skin==='code'?['#ffffff','#444c59']:skin==='wecom'?['#f4f5f5','#333a37']:['#e8edf7','#444c59'];
+  document.title=skin==='code'?'Codex':skin==='wecom'?'企业微信':'消息 · 工作空间';
+  window.deskClient?.setTitleBarOverlay?.(colors[0],colors[1]);
+}
+function excelMarkup(){
+  const budget=[
+    ['1','市场推广','120,000','135,000','255,000','84%','陈予','投放中'],
+    ['2','差旅费用','42,000','38,500','80,500','71%','周禾','含出差'],
+    ['3','软件订阅','18,600','21,400','40,000','95%','林夏','年度续费'],
+    ['4','培训费用','9,800','12,000','21,800','62%','许言','Q4 计划'],
+    ['5','办公耗材','3,200','2,800','6,000','58%','陆宁',''],
+    ['6','外包服务','60,000','72,000','132,000','78%','陈予','设计外包'],
+    ['7','合计','253,600','281,700','535,300','82%','','']
+  ];
+  const rows=[];
+  for(let n=1;n<=26;n++){
+    const values=budget[n-1];
+    const cells=values?values.map((value,c)=>`<td${n===4&&c===4?' class="selected"':''}>${value}</td>`).join(''):'<td></td>'.repeat(8);
+    rows.push(`<tr><th>${n}</th>${cells}</tr>`);
+  }
+  return `<div class="panic-sheet panic-excel">
+    <header class="panic-title"><span class="panic-applogo">X</span><span class="panic-file">Q3 预算执行表.xlsx</span><span class="panic-saved">已保存到这台电脑</span><span class="panic-search">搜索</span><span class="panic-user">S</span></header>
+    <div class="panic-ribbon">
+      <div class="panic-tabs"><span class="active">开始</span><span>插入</span><span>页面布局</span><span>公式</span><span>数据</span><span>审阅</span><span>视图</span><span>帮助</span></div>
+      <div class="panic-toolbar">
+        <div class="panic-tool"><span class="tool-big">粘贴</span><small>剪贴板</small></div>
+        <div class="panic-tool"><div class="tool-row"><b class="tool-select">等线</b><b class="tool-select num">11</b></div><div class="tool-row"><b class="tool-mini">B</b><b class="tool-mini italic">I</b><b class="tool-mini under">U</b><b class="tool-mini">田</b></div><small>字体</small></div>
+        <div class="panic-tool"><div class="tool-row"><b class="tool-mini">左</b><b class="tool-mini">中</b><b class="tool-mini">右</b></div><div class="tool-row"><b class="tool-mini">换行</b><b class="tool-mini">合并</b></div><small>对齐方式</small></div>
+        <div class="panic-tool"><div class="tool-row"><b class="tool-select">常规</b></div><div class="tool-row"><b class="tool-mini">¥</b><b class="tool-mini">%</b><b class="tool-mini">,</b></div><small>数字</small></div>
+        <div class="panic-tool"><b class="tool-big">行和列</b><small>单元格</small></div>
+        <div class="panic-tool"><b class="tool-big">条件格式</b><small>样式</small></div>
+        <div class="panic-tool"><b class="tool-big">排序和筛选</b><small>编辑</small></div>
+      </div>
+    </div>
+    <div class="panic-formula"><span class="panic-namebox">E4</span><span class="panic-fx">fx</span><div class="panic-formula-input">=SUM(C4:D4)</div></div>
+    <div class="panic-grid"><table>
+      <colgroup><col class="col-head"><col class="col-a"><col class="col-b"><col><col><col><col><col><col></colgroup>
+      <thead><tr><th></th>${['A','B','C','D','E','F','G','H'].map((c,i)=>`<th${i===4?' class="selected-col"':''}>${c}</th>`).join('')}</tr></thead>
+      <tbody>${rows.join('')}</tbody>
+    </table></div>
+    <div class="panic-sheetbar"><span class="sheet-nav">◀ ▶</span><span class="sheet-tab active">预算明细</span><span class="sheet-tab">执行进度</span><span class="sheet-tab">差异分析</span><span class="sheet-plus">+</span></div>
+    <footer class="panic-status"><span>就绪</span><span>平均值: 21,800  计数: 1  求和: 21,800</span><span>100%</span><span>− ━━━━━━ +</span></footer>
+  </div>`;
+}
+function wordMarkup(){
+  return `<div class="panic-sheet panic-word">
+    <header class="panic-title"><span class="panic-applogo">W</span><span class="panic-file">产品设计规范 v2.3.docx</span><span class="panic-saved">已保存到这台电脑</span><span class="panic-search">搜索</span><span class="panic-user">S</span></header>
+    <div class="panic-ribbon">
+      <div class="panic-tabs"><span class="active">开始</span><span>插入</span><span>设计</span><span>布局</span><span>引用</span><span>邮件</span><span>审阅</span><span>视图</span></div>
+      <div class="panic-toolbar">
+        <div class="panic-tool"><span class="tool-big">粘贴</span><small>剪贴板</small></div>
+        <div class="panic-tool"><div class="tool-row"><b class="tool-select">等线</b><b class="tool-select num">小四</b></div><div class="tool-row"><b class="tool-mini">B</b><b class="tool-mini italic">I</b><b class="tool-mini under">U</b><b class="tool-mini">A</b></div><small>字体</small></div>
+        <div class="panic-tool"><div class="tool-row"><b class="tool-mini">左</b><b class="tool-mini">中</b><b class="tool-mini">右</b><b class="tool-mini">两端</b></div><div class="tool-row"><b class="tool-mini">项目符号</b><b class="tool-mini">编号</b></div><small>段落</small></div>
+        <div class="panic-tool"><div class="tool-row"><b class="tool-style">AaBbCc 标题 1</b></div><div class="tool-row"><b class="tool-style">AaBbCc 正文</b></div><small>样式</small></div>
+        <div class="panic-tool"><b class="tool-big">查找</b><small>编辑</small></div>
+      </div>
+    </div>
+    <div class="panic-docwrap"><div class="panic-page">
+      <h1>产品设计规范</h1>
+      <p class="doc-meta">文档编号：PD-SPEC-023 · 版本 v2.3 · 更新日期 2026-12-18</p>
+      <h2>1. 目标与范围</h2>
+      <p>本规范用于统一桌面端产品的界面结构、交互反馈与视觉语言，覆盖窗口布局、导航、表单、消息与空状态等基础组件，供设计与研发在评审和实现时共同遵循。</p>
+      <h2>2. 布局原则</h2>
+      <p>桌面端采用稳定的三栏结构：左侧导航负责模块切换，中间列表承载会话或文档，右侧区域展示当前内容。窗口宽度不足 720px 时，应优先收起中间列表，保证正文阅读区域不被压缩。</p>
+      <ul>
+        <li>主要操作固定放在内容区右上角，避免随滚动位置变化；</li>
+        <li>同一层级内的间距使用 4px 栅格，卡片圆角统一为 8px；</li>
+        <li>危险操作必须二次确认，确认按钮使用红色语义色。</li>
+      </ul>
+      <h2>3. 交互反馈</h2>
+      <p>所有异步操作都需要明确的加载、成功与失败状态。加载超过 300ms 时展示骨架屏或加载指示器；失败后保留用户输入并提供重试入口。弹层关闭后应回到触发元素，保持键盘焦点连续。</p>
+      <h2>4. 视觉与排版</h2>
+      <p>正文使用 14px 字号与 1.6 倍行高，标题层级不超过三级。强调信息使用字重与字号区分，避免大面积高饱和色块。表格隔行使用浅灰底色，选中行使用品牌色 8% 透明度高亮。</p>
+      <h2>5. 评审流程</h2>
+      <p>设计稿需在评审前一个工作日同步至项目空间，并附上交互说明与边界状态。评审通过后由设计负责人更新版本记录，研发按最新标注实现。</p>
+      <p class="doc-sign">设计中心 · 2026 年 12 月</p>
+    </div></div>
+    <footer class="panic-status"><span>第 1 页，共 1 页</span><span>786 个字</span><span>简体中文(中国)</span><span>100%</span><span>− ━━━ +</span></footer>
+  </div>`;
+}
+function terminalMarkup(){
+  return `<div class="panic-sheet panic-term">
+    <header class="panic-term-bar"><span class="term-tab active">Windows PowerShell</span><span class="term-plus">+</span><span class="term-x">×</span></header>
+    <div class="panic-term-body">
+      <div>Windows PowerShell</div>
+      <div>版权所有 (C) Microsoft Corporation。保留所有权利。</div>
+      <div></div>
+      <div>尝试新的跨平台 PowerShell https://aka.ms/pscore6</div>
+      <div></div>
+      <div><span class="term-prompt">PS D:\Work\portal&gt;</span> git status</div>
+      <div>On branch main</div>
+      <div>Your branch is up to date with 'origin/main'.</div>
+      <div></div>
+      <div>nothing to commit, working tree clean</div>
+      <div><span class="term-prompt">PS D:\Work\portal&gt;</span> npm run build</div>
+      <div></div>
+      <div>&gt; portal-web@1.4.0 build</div>
+      <div>&gt; vite build</div>
+      <div></div>
+      <div>vite v5.4.11 building for production...</div>
+      <div>✓ 182 modules transformed.</div>
+      <div>dist/index.html                   0.87 kB │ gzip:  0.48 kB</div>
+      <div>dist/assets/index-8f2c1a.css    42.16 kB │ gzip:  8.92 kB</div>
+      <div>dist/assets/index-4d9a7e.js    318.42 kB │ gzip: 96.18 kB</div>
+      <div class="term-ok">✓ built in 4.82s</div>
+      <div></div>
+      <div><span class="term-prompt">PS D:\Work\portal&gt;</span> git log --oneline -3</div>
+      <div>c4f81e2 Merge branch 'feat/order-export'</div>
+      <div>a91d7b4 fix: correct date range filter</div>
+      <div>7e2d310 feat: add order export api</div>
+      <div></div>
+      <div><span class="term-prompt">PS D:\Work\portal&gt;</span> <span class="term-cursor">▌</span></div>
+    </div>
+  </div>`;
+}
+function panicMarkup(template){
+  if(template==='word')return wordMarkup();
+  if(template==='terminal')return terminalMarkup();
+  return excelMarkup();
+}
+function showPanic(){
+  if(panicShown)return;
+  panicShown=true;
+  suspendMediaForPanic();
+  const template=['excel','word','terminal'].includes(appSettings.panicTemplate)?appSettings.panicTemplate:'excel';
+  const cover=el('div','panic-cover');cover.id='panicCover';cover.tabIndex=-1;cover.innerHTML=panicMarkup(template);
+  panicCover=cover;document.body.append(cover);
+  const meta=template==='word'?['产品设计规范 v2.3 - Word','#185abd','#ffffff']:template==='terminal'?['Windows PowerShell','#202124','#e8eaed']:['Q3 预算执行表.xlsx - Excel','#217346','#ffffff'];
+  document.title=meta[0];window.deskClient?.setTitleBarOverlay?.(meta[1],meta[2]);window.deskClient?.setPanicState?.(true,template);
+  cover.focus({preventScroll:true});
+}
+function hidePanic(){
+  if(!panicShown)return;
+  panicShown=false;
+  if(panicCover){panicCover.remove();panicCover=null;}
+  resumeMediaAfterPanic();
+  window.deskClient?.setPanicState?.(false);
+  applySkinChrome(windowSkin||'chat');
+  if(panicReturnToSecurity){panicReturnToSecurity=false;openSecurityPanel($('more'));}
+}
+function togglePanic(){if(panicShown)hidePanic();else showPanic();}
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&panicShown){e.preventDefault();e.stopImmediatePropagation();hidePanic();}},true);
+let blurTimer=null;
+window.addEventListener('focus',()=>{clearTimeout(blurTimer);});
+window.deskClient?.onBossKey?.(()=>{if(panicShown){hidePanic();return;}showPanic();window.deskClient?.openFeishu?.(true);});
+window.deskClient?.onTogglePanic?.(()=>togglePanic());
+window.deskClient?.onShowPanic?.(()=>showPanic());
+window.deskClient?.onWindowBlur?.(()=>{if(appSettings.autoHide===false)return;clearTimeout(blurTimer);blurTimer=setTimeout(()=>{if(!panicShown)showPanic();},280);});
 function render() {
   refreshHeader();
   sourceAction.style.display=code?'':'none';
+  codeRecords.style.display=code?'':'none';codeRecordsHr.style.display=code?'':'none';
   for(const b of menu.querySelectorAll('[data-channel]')){b.style.display=feeds[b.dataset.channel]?'':'none';b.querySelector('span').textContent=source==='小红书'?'发现':b.dataset.channel;}
   closeComments();
   liveCard=null;
   document.body.classList.toggle('code',code);document.body.classList.toggle('wecom',wecom);
   const skin=code?'code':wecom?'wecom':'chat';
-  document.title=skin==='code'?'Codex':skin==='wecom'?'企业微信':'消息 · 工作空间';
-  window.deskClient?.setTitleBarOverlay?.(skin==='code'?'#ffffff':skin==='wecom'?'#f4f5f5':'#e8edf7',wecom?'#333a37':'#444c59');
+  applySkinChrome(skin);
   const search=$('query').closest('.search');if(wecom)$('inboxTitle').after(search);else document.querySelector('.profile').after(search);
   document.querySelectorAll('#nav .navrow').forEach(row=>{const old=row.querySelector('.rail-icon'),index=sections.indexOf(row.title);if(wecom&&old)old.replaceWith(icon(wecomIcons[index]));else if(!wecom&&row.querySelector('.glyph')){const symbol=el('i','rail-icon');symbol.style.backgroundPositionY=-18*index+'px';row.querySelector('.glyph').replaceWith(symbol);}});
   $('inboxTitle').textContent=code?'Codex':wecom?'企业微信':'消息';
   setCaption();
   if(wecom)search.after(more);else (code?$('inboxTitle'):document.querySelector('.profile')).append(more);
   menu.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===(code?'code':wecom?'wecom':'chat'))));
+  const openFeishuLabel=code||wecom?'打开工作客户端':'打开飞书客户端';realFeishuLabel.textContent=openFeishuLabel;realFeishu.title=openFeishuLabel+' (F8)';
   const other=section!=='消息';document.body.classList.toggle('section-open',other);$('section').hidden=!other;
   document.querySelectorAll('.navrow').forEach(n=>{n.classList.toggle('current',n.title===section);n.setAttribute('aria-pressed',String(n.title===section));});
   if (other) {
@@ -490,14 +869,14 @@ function render() {
     return;
   }
   if(code){renderDev();return;}
+  writeSkinnedValue('active-chat',String(active));
   const g=groups[active];paintChatHeader(active);$('members').textContent=isGroupChat(active)?'群聊':'';
   drawNotice();
   $('compose').placeholder='发送给 '+chatName(active);threads();
+  $('threads').querySelector('.thread.selected')?.scrollIntoView({block:'nearest'});
   $('pins').querySelectorAll('.pin').forEach(paintPin);
   const history=$('history');history.replaceChildren();if(!wecom)history.append(el('div','message-divider','新消息'));
   const chatIndex=active;
-  const earlier=(discussions[chatIndex]||[]).map(([who,text,ack],i)=>({who,text,ack,time:'11:'+String(34+i*2),discussionIndex:i}));
-  const stored=records[chatIndex].map((msg,i)=>({...msg,recordIndex:i}));
   const patchText=(msg,value)=>{
     if(msg.discussionIndex!==undefined){discussions[chatIndex][msg.discussionIndex][1]=value;saveDiscussions();}
     else{records[chatIndex][msg.recordIndex].text=value;saveRecords();}
@@ -508,9 +887,9 @@ function render() {
     else{records[chatIndex].splice(msg.recordIndex,1);saveRecords();}
     const top=history.scrollTop;render();history.scrollTop=top;
   };
-  for (const msg of [...earlier,...stored].filter(m=>!(channel && m.url==='https://www.douyin.com/'))) {
+  for (const msg of chatTimeline(chatIndex).filter(m=>!(channel && m.url==='https://www.douyin.com/'))) {
     const row=el('article','message'),content=el('div',''),sender=el('div','sender'),face=personFace(msg.who);
-    sender.append(personLabel(msg.who),el('time','',msg.time));content.append(sender);
+    sender.append(personLabel(msg.who),el('time','',displayTime(msg)));content.append(sender);
     if(editing){face.classList.add('editable-face');face.title='点击更换头像';face.onclick=()=>chooseFace(photo=>setPersonPhoto(msg.who,photo));}
     row.append(face,content);
     if (msg.url) {
@@ -582,8 +961,8 @@ $('shares').onclick=async()=>{
 document.querySelector('form').onsubmit=e=>{
   e.preventDefault();const input=$('compose'), text=input.value.trim();if (!text) return;
   const matched=text.match(/https?:\/\/(?:(?:(?:www|v|m)\.)?douyin\.com|(?:www\.)?xiaohongshu\.com|xhslink\.com)\/[A-Za-z0-9/?&=_%#.+~-]*/i)?.[0],link=matched?.replace(/^http:/i,'https:');
-  if(code){(devNotes[devIndex]??=[]).push({text,url:link});saveNotes();channel='';input.value='';render();return;}
-  records[active].push({who:'我',time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),text:link?(text.replace(matched,'').trim()||'分享了一条链接'):text,url:link});
+  if(code){(devThreads[devIndex]??=newThread()).turns.push({role:'user',text,time:nowTime(),...(link?{url:link}:{})});if(!devThreads[devIndex].title||devThreads[devIndex].title==='新对话')devThreads[devIndex].title=text.slice(0,16);saveThreads();channel='';input.value='';render();return;}
+  records[active].push({who:'我',time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),date:localDateKey(),text:link?(text.replace(matched,'').trim()||'分享了一条链接'):text,url:link});
   saveRecords();input.value='';channel='';render();input.focus();
 };
 initHeader();initConversation();initEdit();initDev();render();

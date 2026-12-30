@@ -1,4 +1,20 @@
+let mediaSuspended = null;
+function suspendMediaForPanic(){
+  const guest=liveCard?.querySelector('webview');
+  if(!guest||!guest.isConnected||mediaSuspended)return;
+  mediaSuspended={guest,wasPlaying:false};
+  try{guest.setAudioMuted(true);}catch{}
+  guest.executeJavaScript(`(()=>{const v=[...document.querySelectorAll('video')];const playing=v.some(x=>!x.paused&&!x.ended);v.forEach(x=>x.pause());return playing;})()`).then(playing=>{if(mediaSuspended?.guest===guest)mediaSuspended.wasPlaying=playing;}).catch(()=>{});
+}
+function resumeMediaAfterPanic(){
+  const state=mediaSuspended;
+  mediaSuspended=null;
+  if(!state||!state.guest.isConnected)return;
+  try{state.guest.setAudioMuted(false);}catch{}
+  if(state.wasPlaying)state.guest.executeJavaScript(`(()=>{const v=[...document.querySelectorAll('video')].find(x=>x.currentTime>0)||document.querySelector('video');v?.play().catch(()=>{});})()`).catch(()=>{});
+}
 function openMedia(content,url,kind) {
+  if(mediaSuspended && !mediaSuspended.guest.isConnected) mediaSuspended=null;
   if (liveCard?.isConnected) liveCard.dispatchEvent(new Event('release'));
   const box=el('div','inline-media'),stage=el('div','media-stage'),guest=document.createElement('webview'),status=el('div','media-status','加载中…'),bar=el('div','media-bar');
   liveCard=box;
@@ -42,6 +58,7 @@ function openMedia(content,url,kind) {
       if (!result) return fail(note?'内容未加载，请先在头像菜单登录账号':list?'没有读到可展示的内容':'没有读到可播放的内容');
       clearTimeout(timer);
       if (!list) {box.classList.add('ready');return;}
+      if (!result.length) return fail('没有读到可展示的内容');
       guest.remove();box.classList.add('catalog');stage.replaceChildren();
       for (const item of result) {
         const b=el('button','work'),img=el('img','');img.alt='';if (item.cover) {img.src=item.cover;b.append(img);}
