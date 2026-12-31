@@ -24,11 +24,15 @@ function readJSON(key, fallback, valid = () => true) {
     return fallback;
   }
 }
+function storageFailed() {
+  try { window.showDeskToast?.('保存失败：本地存储空间不足'); } catch {}
+}
 function writeJSON(key, value) {
   try {
     localStorage.setItem(key, JSON.stringify(value));
     return true;
   } catch {
+    storageFailed();
     return false;
   }
 }
@@ -37,6 +41,7 @@ function writeValue(key, value) {
     localStorage.setItem(key, value);
     return true;
   } catch {
+    storageFailed();
     return false;
   }
 }
@@ -45,7 +50,7 @@ function cloneData(value) {
 }
 function currentSkin() {
   const mode = localStorage.getItem('desk-mode');
-  return mode === 'code' ? 'code' : mode === 'wecom' ? 'wecom' : 'chat';
+  return mode === 'code' ? 'code' : mode === 'wecom' ? 'wecom' : mode === 'ding' ? 'ding' : 'chat';
 }
 function skinnedKey(name) {
   return `desk-${currentSkin()}-${name}`;
@@ -91,6 +96,36 @@ function displayTime(entry) {
   const time = entry.time || '';
   if (entry.date && entry.date !== localDateKey()) return `${entry.date.slice(5).replace('-', '/')}${time ? ' ' + time : ''}`;
   return time;
+}
+function chatDayLabel(day) {
+  const today = localDateKey();
+  if (!day || day === today) return '今天';
+  const [y, m, d] = day.split('-').map(Number);
+  if (!y || !m || !d) return day;
+  const now = new Date(); now.setHours(0, 0, 0, 0);
+  const diff = Math.round((now - new Date(y, m - 1, d)) / 86400000);
+  if (diff === 1) return '昨天';
+  return `${y === now.getFullYear() ? '' : y + '年'}${m}月${d}日`;
+}
+function listTime(entry) {
+  if (!entry) return '';
+  if (entry.date && entry.date !== localDateKey()) return chatDayLabel(entry.date);
+  return entry.time || '';
+}
+function messageSummary(msg) {
+  if (!msg) return '';
+  const quote = msg.reply?.text ? '[引用] ' : '';
+  if (msg.url) return quote + '[内容分享] ' + (msg.text || '');
+  if (msg.image) return quote + '[图片]' + (msg.text ? ' ' + msg.text : '');
+  return quote + (msg.text || '');
+}
+async function compressChatImage(file, max = 960) {
+  const img = await createImageBitmap(file);
+  const scale = Math.min(1, max / Math.max(img.width, img.height));
+  const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  c.getContext('2d').drawImage(img, 0, 0, w, h); img.close();
+  return c.toDataURL('image/webp', .82);
 }
 function chatTimeline(chatIndex) {
   const today = localDateKey();

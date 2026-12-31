@@ -4,8 +4,12 @@ function drawNotice(){
   if(editing){textNode.addEventListener('input',()=>textNode.classList.toggle('empty',!textNode.innerText.trim()));makeEditable(textNode,value=>{const next={...groupPrefs[active],notice:value};if(!next.noticeBy)next.noticeBy=who;next.noticeHidden=false;groupPrefs[active]=next;savePrefs();textNode.classList.toggle('empty',!value);},{multiline:true,allowEmpty:true});}
   by.append(personLabel(who),' 置顶');body.append(textNode,by);const close=el('button','');close.title='收起置顶公告';close.append(icon('x'));close.onclick=()=>{groupPrefs[active]={...groupPrefs[active],noticeHidden:true};savePrefs();bar.style.display='none';};bar.replaceChildren(icon('arrow-up'),body,close);bar.style.display=editing||(text&&!prefs.noticeHidden)?'flex':'none';
 }
+function quoteBlock(reply){
+  const q=el('div','bubble-quote');q.append(el('strong','',personName(reply.who||'')),el('span','',reply.text||''));return q;
+}
 function richBubble(msg){
-  const bubble=el('div','bubble'),text=el('span','bubble-text');for(const part of msg.text.split(/(https?:\/\/[^\s]+|@[\w\u4e00-\u9fff]+)/g)){
+  const bubble=el('div','bubble'+(msg.reply?' has-quote':''));if(msg.reply?.text)bubble.append(quoteBlock(msg.reply));
+  const text=el('span','bubble-text');for(const part of msg.text.split(/(https?:\/\/[^\s]+|@[\w\u4e00-\u9fff]+)/g)){
     if(part.startsWith('@')||/^https?:/.test(part))text.append(el('span','chat-ref',part));else text.append(part);
   }
   bubble.append(text);

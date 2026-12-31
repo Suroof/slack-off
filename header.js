@@ -7,6 +7,7 @@ for(const [key,prefs] of Object.entries(groupPrefs)){
   if(typeof prefs.name!=='string')delete prefs.name;
   if(typeof prefs.photo!=='string')delete prefs.photo;
   if(prefs.notice!==undefined&&typeof prefs.notice!=='string')delete prefs.notice;
+  if(prefs.unread!==undefined&&(typeof prefs.unread!=='number'||!Number.isFinite(prefs.unread)||prefs.unread<0))delete prefs.unread;
   if(prefs.added!==undefined)prefs.added=Array.isArray(prefs.added)?prefs.added.filter(n=>typeof n==='string'):[];
 }
 function paintFace(node){
@@ -66,8 +67,29 @@ function openGroupTool(key,anchor){
     p.append(el('small','','群公告'),field);
     const editBtn=panelButton(editing?'完成编辑':'编辑名称、头像和消息',()=>{p.hidePopover();if(!editing)toggleEditing();});editBtn.prepend(icon('pencil'));
     const listBtn=panelButton('管理聊天记录',()=>openRecordsPanel(anchor));listBtn.prepend(icon('list'));
-    p.append(el('hr',''),editBtn,listBtn);
+    const newBtn=panelButton('新建会话',()=>{p.hidePopover();openNewChatPanel(anchor);});newBtn.prepend(icon('message-square-plus'));
+    p.append(el('hr',''),editBtn,listBtn,newBtn);
   }else showSection(key);
+}
+function openNewChatPanel(anchor){
+  const p=openPanel(anchor,'新建会话','auto');p.classList.add('records-panel');
+  const place=()=>{const r=anchor.getBoundingClientRect();p.style.left=Math.max(6,Math.min(r.right-p.offsetWidth,innerWidth-p.offsetWidth-8))+'px';p.style.top=Math.max(6,Math.min(r.bottom+6,innerHeight-Math.min(p.offsetHeight,innerHeight-12)-6))+'px';};
+  const field=(label,control)=>{const wrap=el('label','records-field');wrap.append(el('small','',label),control);return wrap;};
+  const nameInput=el('input','');nameInput.placeholder='例如：设计评审群';nameInput.setAttribute('aria-label','会话名称');
+  const whoInput=el('input','');whoInput.placeholder='发送人，默认对方或陈予';whoInput.setAttribute('aria-label','发送人');
+  const area=el('textarea','');area.placeholder='首条消息（可选）';area.setAttribute('aria-label','首条消息');
+  const actions=el('div','records-actions'),cancel=panelButton('取消',()=>p.hidePopover()),confirm=panelButton('创建',submit);
+  cancel.classList.add('records-cancel');confirm.classList.add('records-confirm');actions.append(cancel,confirm);
+  function submit(){
+    const name=nameInput.value.trim();if(!name){nameInput.focus();return;}
+    const who=whoInput.value.trim()||(/^.{1,2}$/.test(name)?name:'陈予');
+    const idx=createCustomChat(name,who,area.value.trim());
+    if(idx<0)return;
+    p.hidePopover();select(idx);
+  }
+  nameInput.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)submit();};
+  p.append(field('会话名称',nameInput),field('发送人',whoInput),field('首条消息',area),el('small','panel-hint','创建后会出现在最近会话里，之后可右键修改名称、头像和记录'),actions);
+  place();nameInput.focus();
 }
 function openRecordsPanel(anchor,view='list'){
   const p=openPanel(anchor,view==='form'?'新增聊天记录':'聊天记录','auto');p.classList.add('records-panel');
@@ -79,8 +101,8 @@ function openRecordsPanel(anchor,view='list'){
     for(const entry of entries){
       const row=el('div','records-item'),main=el('div','records-main'),head=el('div','records-head');
       head.append(el('strong','',personName(entry.who)),el('time','',displayTime(entry)));
-      main.append(head,el('p','',entry.url?'[内容分享] '+entry.text:entry.text));
-      const del=el('button','records-del');del.type='button';del.title='删除这条消息';del.setAttribute('aria-label','删除消息：'+(entry.text||'').slice(0,20));del.append(icon('trash-2'));
+      main.append(head,el('p','',messageSummary(entry)));
+      const del=el('button','records-del');del.type='button';del.title='删除这条消息';del.setAttribute('aria-label','删除消息：'+messageSummary(entry).slice(0,20));del.append(icon('trash-2'));
       del.onclick=()=>{if(entry.discussionIndex!==undefined){discussions[active].splice(entry.discussionIndex,1);saveDiscussions();}else{records[active].splice(entry.recordIndex,1);saveRecords();}render();openRecordsPanel(anchor,'list');};
       row.append(personFace(entry.who),main,del);list.append(row);
     }
@@ -93,21 +115,83 @@ function openRecordsPanel(anchor,view='list'){
     const whoInput=el('input','');whoInput.value='我';whoInput.setAttribute('aria-label','发送人');whoInput.placeholder='发送人，可直接输入新名字';whoInput.setAttribute('list',datalist.id);
     const dateInput=el('input','');dateInput.type='date';dateInput.setAttribute('aria-label','日期');dateInput.value=localDateKey();
     const timeInput=el('input','');timeInput.type='time';timeInput.setAttribute('aria-label','时间');timeInput.value=new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});
-    const area=el('textarea','');area.placeholder='输入聊天内容';area.setAttribute('aria-label','聊天内容');
+    const area=el('textarea','');area.placeholder='输入聊天内容（只选图片时可不填）';area.setAttribute('aria-label','聊天内容');
+    const quoteChoices=[...entries].reverse().filter(e=>e.text||e.image).slice(0,20);
+    const quoteSelect=el('select','');quoteSelect.setAttribute('aria-label','引用消息');quoteSelect.append(new Option('不引用',''));
+    quoteChoices.forEach((e,i)=>quoteSelect.append(new Option(`${personName(e.who)}：${messageSummary(e).slice(0,30)}`,String(i))));
+    let image='';
+    const imageInput=el('input','');imageInput.type='file';imageInput.accept='image/*';imageInput.hidden=true;
+    const imagePreview=el('img','records-image-preview');imagePreview.alt='';imagePreview.hidden=true;
+    const imagePick=panelButton('选择图片',()=>openFilePicker(imageInput));imagePick.classList.add('records-pick-image');imagePick.prepend(icon('image'));
+    const imageRemove=panelButton('移除图片',()=>{image='';imageInput.value='';syncImage();});imageRemove.classList.add('records-clear-image');imageRemove.prepend(icon('x'));imageRemove.hidden=true;
+    const imageTools=el('div','records-media-tools');imageTools.append(imagePick,imageRemove,imagePreview);
+    function syncImage(){imagePreview.hidden=!image;if(image)imagePreview.src=image;imageRemove.hidden=!image;}
+    imageInput.onchange=async()=>{const picked=imageInput.files[0];if(!picked){closeFilePicker();return;}try{image=await compressChatImage(picked);syncImage();}catch{imageInput.value='';showDeskToast?.('图片读取失败，请换一张试试');}finally{closeFilePicker();}};
+    imageInput.addEventListener('cancel',()=>{closeFilePicker();imageInput.value='';});
     const field=(label,control)=>{const wrap=el('label','records-field');wrap.append(el('small','',label),control);return wrap;};
     const actions=el('div','records-actions'),cancel=panelButton('取消',()=>openRecordsPanel(anchor,'list')),confirm=panelButton('添加',submit);
     cancel.classList.add('records-cancel');confirm.classList.add('records-confirm');actions.append(cancel,confirm);
     function submit(){
-      const text=area.value.trim();if(!text){area.focus();return;}
+      const text=area.value.trim();if(!text&&!image){area.focus();return;}
       const shown=whoInput.value.trim()||'我',who=shown==='我'?'我':raw.find(r=>personName(r)===shown)||shown;
-      records[active].push({who,time:timeInput.value||timeInput.defaultValue,date:dateInput.value||localDateKey(),text});saveRecords();channel='';render();openRecordsPanel(anchor,'list');
+      const replyChoice=quoteSelect.value===''?null:quoteChoices[Number(quoteSelect.value)];
+      const msg={who,time:timeInput.value||timeInput.defaultValue,date:dateInput.value||localDateKey(),text};
+      if(replyChoice)msg.reply={who:replyChoice.who,text:replyChoice.image?'[图片]':(replyChoice.text||'')};
+      if(image)msg.image=image;
+      records[active].push(msg);if(!saveRecords()){records[active].pop();return;}
+      channel='';render();openRecordsPanel(anchor,'list');
     }
     area.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();submit();}};
     const dateTime=el('div','records-datetime');dateTime.append(field('日期',dateInput),field('时间',timeInput));
-    p.append(datalist,field('发送人',whoInput),dateTime,field('内容',area),actions);
+    p.append(datalist,imageInput,field('发送人',whoInput),dateTime,field('内容',area),field('引用消息（可选）',quoteSelect),field('图片（可选）',imageTools),actions);
     place();area.focus();return;
   }
   place();
+}
+function collectBackupData(){
+  const data={};for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key&&key.startsWith('desk-'))data[key]=localStorage.getItem(key);}
+  return data;
+}
+function validBackupData(raw){
+  if(!raw||typeof raw!=='object'||raw.app!=='desk-messages'||!raw.data||typeof raw.data!=='object'||Array.isArray(raw.data))return null;
+  const data={};let size=0;
+  for(const [key,value] of Object.entries(raw.data)){
+    if(!/^desk-(?:(?:chat|code|wecom|ding)-)?[a-z0-9-]+$/i.test(key)||typeof value!=='string')return null;
+    size+=key.length+value.length;if(size>10*1024*1024)return null;
+    data[key]=value;
+  }
+  return data;
+}
+function openBackupPanel(anchor){
+  const p=openPanel(anchor,'备份与恢复','auto');p.classList.add('records-panel');
+  p.append(el('small','panel-hint','聊天记录、头像和皮肤设置只保存在这台电脑上，可以导出成一个文件备份，换电脑时再导入恢复。'));
+  const exportBtn=panelButton('导出备份文件',async()=>{
+    const result=await window.deskClient?.exportBackup?.({app:'desk-messages',version:1,exportedAt:new Date().toISOString(),data:collectBackupData()});
+    if(!result||result.canceled)return;
+    showDeskToast?.(result.ok?'已导出备份文件':'导出失败：'+(result.error||'请重试'));
+  });exportBtn.prepend(icon('download'));
+  const importBtn=panelButton('从备份文件导入',async()=>{
+    const result=await window.deskClient?.importBackup?.();
+    if(!result||result.canceled)return;
+    if(!result.ok){showDeskToast?.('导入失败：'+(result.error||'文件读取失败'));return;}
+    const data=validBackupData(result.backup);if(!data){showDeskToast?.('备份文件格式不正确');return;}
+    p.replaceChildren(el('strong','panel-title','确认导入'),el('p','panel-hint','导入会覆盖本机现有的聊天记录、头像和皮肤设置，确定继续吗？'));
+    const row=el('div','records-actions'),cancel=panelButton('取消',()=>openBackupPanel(anchor)),go=panelButton('覆盖并导入',()=>{
+      const keys=[];for(let i=0;i<localStorage.length;i++){const key=localStorage.key(i);if(key&&key.startsWith('desk-'))keys.push(key);}
+      const previous={};for(const key of keys)previous[key]=localStorage.getItem(key);
+      try{
+        for(const [key,value] of Object.entries(data))localStorage.setItem(key,value);
+        for(const key of keys)if(!(key in data))localStorage.removeItem(key);
+      }catch{
+        try{for(const key of keys)localStorage.removeItem(key);for(const [key,value] of Object.entries(previous))localStorage.setItem(key,value);}catch{}
+        showDeskToast?.('导入失败：本地存储空间不足');return;
+      }
+      p.hidePopover();showDeskToast?.('已导入备份，正在刷新');setTimeout(()=>{if(window.deskClient?.reload)window.deskClient.reload();else location.reload();},350);
+    });
+    cancel.classList.add('records-cancel');go.classList.add('records-confirm');row.append(cancel,go);p.append(row);
+  });importBtn.prepend(icon('upload'));
+  p.append(exportBtn,importBtn);
+  const r=anchor.getBoundingClientRect();p.style.top=Math.max(6,Math.min(r.bottom+6,innerHeight-p.offsetHeight-8))+'px';p.style.left=Math.max(6,Math.min(r.left,innerWidth-p.offsetWidth-8))+'px';
 }
 const defaultAppSettings={bossKey:'CommandOrControl+Shift+H',panicTemplate:'excel',autoHide:true};
 const appSettings=(()=>{let saved=null;try{saved=window.deskClient?.getSettings?.();}catch{}return {...defaultAppSettings,...(saved&&typeof saved==='object'?saved:{})};})();

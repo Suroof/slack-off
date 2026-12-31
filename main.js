@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, nativeImage, session, globalShortcut, ipcMain, shell, screen } = require('electron');
+const { app, BrowserWindow, Menu, Tray, nativeImage, session, globalShortcut, ipcMain, shell, screen, dialog } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -10,24 +10,81 @@ const defaultSettings = { bossKey: 'CommandOrControl+Shift+H', panicTemplate: 'e
 let settings = { ...defaultSettings };
 let bossKeyOk = false, bossKeyError = '', bossKeyPaused = false, registeredKey = null;
 let desk, tray, currentSkin = 'chat', panicActive = false, launching = false;
-let windowBounds = null, dialogGuard = false, dialogGuardTimer = null, boundsTimer = null;
+let windowBounds = null, miniBounds = null, miniActive = false, dialogGuard = false, dialogGuardTimer = null, boundsTimer = null;
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function validBounds(raw, minWidth, minHeight) {
+  return Boolean(raw && [raw.x, raw.y, raw.width, raw.height].every(Number.isFinite) && raw.width >= minWidth && raw.height >= minHeight);
+}
+function boundsVisible(bounds, minWidth = 120, minHeight = 60) {
+  if (!bounds) return false;
+  return screen.getAllDisplays().some((d) => {
+    const a = d.workArea, w = Math.min(bounds.x + bounds.width, a.x + a.width) - Math.max(bounds.x, a.x), h = Math.min(bounds.y + bounds.height, a.y + a.height) - Math.max(bounds.y, a.y);
+    return w >= minWidth && h >= minHeight;
+  });
+}
 function loadWindowBounds() {
   try {
     const raw = JSON.parse(fs.readFileSync(windowStatePath(), 'utf8'));
-    if (raw && [raw.x, raw.y, raw.width, raw.height].every(Number.isFinite) && raw.width >= 480 && raw.height >= 360) windowBounds = raw;
+    if (raw && (raw.normal || raw.mini)) {
+      if (validBounds(raw.normal, 480, 360)) windowBounds = raw.normal;
+      if (validBounds(raw.mini, 300, 240)) miniBounds = raw.mini;
+    } else if (validBounds(raw, 480, 360)) windowBounds = raw;
+  } catch {}
+}
+function writeWindowState() {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(windowStatePath(), JSON.stringify({ normal: windowBounds, mini: miniBounds }));
   } catch {}
 }
 function saveWindowBounds() {
-  if (!desk || desk.isDestroyed() || desk.isMinimized() || desk.isFullScreen()) return;
-  try {
-    fs.mkdirSync(app.getPath('userData'), { recursive: true });
-    fs.writeFileSync(windowStatePath(), JSON.stringify(desk.getBounds()));
-  } catch {}
+  if (!desk || desk.isDestroyed() || desk.isMinimized() || desk.isFullScreen() || desk.isMaximized()) return;
+  const bounds = desk.getBounds();
+  if (miniActive) miniBounds = bounds; else windowBounds = bounds;
+  writeWindowState();
 }
 function scheduleBoundsSave() {
   clearTimeout(boundsTimer);
   boundsTimer = setTimeout(saveWindowBounds, 400);
+}
+function defaultNormalBounds() {
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(1410, Math.max(480, area.width - 24)), height = Math.min(910, Math.max(360, area.height - 24));
+  return { x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + (area.height - height) / 2), width, height };
+}
+function miniTargetBounds() {
+  if (miniBounds && boundsVisible(miniBounds)) return miniBounds;
+  const area = screen.getDisplayMatching(desk.getBounds()).workArea;
+  const width = Math.min(380, Math.max(300, area.width - 24)), height = Math.min(560, Math.max(240, area.height - 24));
+  return { x: Math.round(area.x + area.width - width - 24), y: Math.round(area.y + 48), width, height };
+}
+async function setMiniMode(on) {
+  if (!desk || desk.isDestroyed()) return { ok: false, mini: miniActive };
+  on = on === true;
+  if (on === miniActive) return { ok: true, mini: miniActive };
+  if (on) {
+    if (desk.isMinimized()) desk.restore();
+    if (desk.isFullScreen()) { desk.setFullScreen(false); await delay(180); }
+    windowBounds = desk.isMaximized() ? desk.getNormalBounds() : desk.getBounds();
+    if (desk.isMaximized()) { desk.unmaximize(); await delay(120); }
+    miniActive = true;
+    desk.setMinimumSize(300, 240);
+    desk.setAlwaysOnTop(true, 'floating');
+    desk.setBounds(miniTargetBounds());
+    desk.show();
+    desk.focus();
+  } else {
+    miniBounds = desk.getBounds();
+    miniActive = false;
+    desk.setAlwaysOnTop(false);
+    desk.setMinimumSize(480, 360);
+    desk.setBounds(windowBounds && boundsVisible(windowBounds) ? windowBounds : defaultNormalBounds());
+    desk.show();
+    desk.focus();
+  }
+  writeWindowState();
+  return { ok: true, mini: miniActive };
 }
 
 function loadSettings() {
@@ -85,6 +142,7 @@ const skinAssets = {
   chat: { icon: 'chat.png', title: '消息 · 工作空间' },
   code: { icon: 'code.png', title: 'Codex' },
   wecom: { icon: 'wecom.png', title: '企业微信' },
+  ding: { icon: 'ding.png', title: '钉钉' },
   excel: { icon: 'excel.png', title: 'Q3 预算执行表.xlsx - Excel' },
   word: { icon: 'word.png', title: '产品设计规范 v2.3 - Word' },
   terminal: { icon: 'terminal.png', title: 'Windows PowerShell' }
@@ -135,14 +193,15 @@ function createTray() {
 async function openFeishu(silent) {
   if (launching) return;
   launching = true;
-  let available = false, minimized = false;
-  try { available = Boolean(app.getApplicationNameForProtocol('lark://')); } catch {}
+  let protocol = '', minimized = false;
+  const preferred = currentSkin === 'ding' ? ['dingtalk://', 'lark://'] : currentSkin === 'wecom' ? ['wxwork://', 'lark://'] : ['lark://'];
+  try { protocol = preferred.find((p) => { try { return Boolean(app.getApplicationNameForProtocol(p)); } catch { return false; } }) || ''; } catch {}
   if (desk && !desk.isDestroyed()) desk.webContents.send('show-panic');
   try {
-    if (!available) throw Error();
+    if (!protocol) throw Error();
     desk.webContents.send('close-preview');
     desk.minimize(); minimized = true;
-    await shell.openExternal('lark://', { activate: true });
+    await shell.openExternal(protocol, { activate: true });
   } catch {
     try { if (minimized) desk.restore(); } catch {}
     if (desk && !desk.isDestroyed()) { desk.show(); desk.focus(); desk.webContents.send('show-panic'); }
@@ -183,14 +242,7 @@ if (!gotLock) {
     loadWindowBounds();
     if (process.platform === 'darwin') Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: app.name, submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] }, { label: '编辑', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] }, { label: '窗口', submenu: [{ role: 'minimize' }, { role: 'zoom' }, { role: 'close' }] }]));
     else Menu.setApplicationMenu(null);
-    const work = screen.getPrimaryDisplay().workAreaSize;
-    const bounds = (() => {
-      if (windowBounds && screen.getAllDisplays().some((d) => {
-        const a = d.workArea, w = Math.min(windowBounds.x + windowBounds.width, a.x + a.width) - Math.max(windowBounds.x, a.x), h = Math.min(windowBounds.y + windowBounds.height, a.y + a.height) - Math.max(windowBounds.y, a.y);
-        return w >= 120 && h >= 60;
-      })) return { x: windowBounds.x, y: windowBounds.y, width: Math.max(480, windowBounds.width), height: Math.max(360, windowBounds.height) };
-      return { width: Math.min(1410, Math.max(480, work.width - 24)), height: Math.min(910, Math.max(360, work.height - 24)), center: true };
-    })();
+    const bounds = windowBounds && boundsVisible(windowBounds) ? { x: windowBounds.x, y: windowBounds.y, width: Math.max(480, windowBounds.width), height: Math.max(360, windowBounds.height) } : defaultNormalBounds();
     desk = new BrowserWindow({ ...bounds, minWidth: 480, minHeight: 360, titleBarStyle: 'hidden', titleBarOverlay: { color: '#e8edf7', symbolColor: '#444c59', height: 30 }, webPreferences: { webviewTag: true, preload: path.join(__dirname, 'desk-preload.js') } });
     shortcuts(desk.webContents);
     desk.on('blur', () => { if (dialogGuard) return; if (desk && !desk.isDestroyed()) desk.webContents.send('window-blur'); });
@@ -198,6 +250,7 @@ if (!gotLock) {
     desk.on('resize', scheduleBoundsSave);
     desk.on('move', scheduleBoundsSave);
     desk.on('close', saveWindowBounds);
+    desk.on('maximize', () => { if (miniActive && desk && !desk.isDestroyed()) desk.unmaximize(); });
     createTray();
     applyWindowSkin(currentSkin);
     applyBossKey(settings.bossKey);
@@ -206,6 +259,11 @@ if (!gotLock) {
     ipcMain.on('titlebar-theme', (e, color, symbolColor) => { if (!validSender(e)) return; if (!/^#[0-9a-f]{6}$/i.test(color || '') || !/^#[0-9a-f]{6}$/i.test(symbolColor || '')) return; try { desk.setTitleBarOverlay({ color, symbolColor, height: 30 }); } catch {} });
     ipcMain.on('reload-app', (e) => { if (validSender(e)) desk.webContents.reload(); });
     ipcMain.on('window-skin', (e, skin) => { if (validSender(e) && skinAssets[skin]) applyWindowSkin(skin); });
+    ipcMain.handle('mini-set', async (e, on) => {
+      if (!validSender(e) || typeof on !== 'boolean') return { ok: false, mini: miniActive };
+      return setMiniMode(on);
+    });
+    ipcMain.on('mini-get', (e) => { e.returnValue = Boolean(validSender(e) && miniActive); });
     ipcMain.on('panic-state', (e, on, template) => {
       if (!validSender(e)) return;
       if (on === true) {
@@ -255,6 +313,43 @@ if (!gotLock) {
       }
       writeSettings();
       e.returnValue = { ok: true, settings: publicSettings() };
+    });
+    ipcMain.handle('backup-export', async (e, backup) => {
+      if (!validSender(e)) return { ok: false, error: '无效请求' };
+      if (!backup || typeof backup !== 'object' || backup.app !== 'desk-messages' || !backup.data || typeof backup.data !== 'object') return { ok: false, error: '备份数据无效' };
+      let text;
+      try { text = JSON.stringify(backup); } catch { return { ok: false, error: '备份数据无效' }; }
+      if (typeof text !== 'string' || text.length > 12 * 1024 * 1024) return { ok: false, error: '备份数据过大' };
+      dialogGuard = true; clearTimeout(dialogGuardTimer);
+      try {
+        const { canceled, filePath } = await dialog.showSaveDialog(desk, { title: '导出备份', defaultPath: `desk-messages-backup-${new Date().toISOString().slice(0, 10)}.json`, filters: [{ name: 'JSON 备份', extensions: ['json'] }] });
+        if (canceled || !filePath) return { ok: false, canceled: true };
+        fs.writeFileSync(filePath, text, 'utf8');
+        return { ok: true, path: filePath };
+      } catch {
+        return { ok: false, error: '导出失败，请检查保存位置' };
+      } finally {
+        dialogGuard = false; clearTimeout(dialogGuardTimer);
+        try { if (desk && !desk.isDestroyed()) desk.focus(); } catch {}
+      }
+    });
+    ipcMain.handle('backup-import', async (e) => {
+      if (!validSender(e)) return { ok: false, error: '无效请求' };
+      dialogGuard = true; clearTimeout(dialogGuardTimer);
+      try {
+        const { canceled, filePaths } = await dialog.showOpenDialog(desk, { title: '导入备份', properties: ['openFile'], filters: [{ name: 'JSON 备份', extensions: ['json'] }] });
+        if (canceled || !filePaths?.[0]) return { ok: false, canceled: true };
+        const file = filePaths[0], stat = fs.statSync(file);
+        if (!stat.isFile() || stat.size > 12 * 1024 * 1024) return { ok: false, error: '备份文件过大' };
+        const backup = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!backup || typeof backup !== 'object' || backup.app !== 'desk-messages') return { ok: false, error: '不是有效的备份文件' };
+        return { ok: true, backup };
+      } catch {
+        return { ok: false, error: '读取失败，文件可能已损坏' };
+      } finally {
+        dialogGuard = false; clearTimeout(dialogGuardTimer);
+        try { if (desk && !desk.isDestroyed()) desk.focus(); } catch {}
+      }
     });
     desk.webContents.on('will-attach-webview', (event, prefs, params) => {
       if (!params.partition || mediaPartition(params.src) !== params.partition) return event.preventDefault();
